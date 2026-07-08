@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // These describe the voices.json file
@@ -53,6 +54,7 @@ type VoiceDetailsAudio struct {
 }
 
 var DOWNLOADED_VOICES = make(map[string]VoiceDetails)
+var voiceDownloadMu sync.Mutex
 
 func loadVoicesDetails() {
 	if _, err := os.Stat(VOICES_PATH); os.IsNotExist(err) {
@@ -102,15 +104,26 @@ func ensureVoices(voiceNames []string, voices *Voices) {
 }
 
 func getVoiceDetails(voices *Voices, voiceName string) (VoiceDetails, error) {
-	voice, ok := DOWNLOADED_VOICES[voiceName]
-	if !ok {
-		err := downloadVoiceFiles(voices, voiceName)
-		if err != nil {
-			return VoiceDetails{}, err
-		}
-		voice = DOWNLOADED_VOICES[voiceName]
+	if voice, ok := DOWNLOADED_VOICES[voiceName]; ok {
+		return voice, nil
 	}
-	return voice, nil
+
+	// Concurrent requests for a voice that hasn't been downloaded yet must not race on
+	// the same on-disk files: two overlapping os.Create/io.Copy calls against the same
+	// path interleave their writes and can leave a corrupt model file behind that then
+	// looks "already downloaded" (os.Stat succeeds) and gets served to every request
+	// after, forever, until the pod restarts.
+	voiceDownloadMu.Lock()
+	defer voiceDownloadMu.Unlock()
+
+	if voice, ok := DOWNLOADED_VOICES[voiceName]; ok {
+		return voice, nil
+	}
+
+	if err := downloadVoiceFiles(voices, voiceName); err != nil {
+		return VoiceDetails{}, err
+	}
+	return DOWNLOADED_VOICES[voiceName], nil
 }
 
 func parseVoiceDetails(filePath string) (VoiceDetails, error) {
@@ -171,26 +184,9 @@ func downloadVoiceFiles(voices *Voices, voiceName string) error {
 		url := fmt.Sprintf("%s/%s", VOICES_REPO_BASE_URL, fileName)
 		log.Printf("Downloading '%s' to '%s'\n", url, filePath)
 
-		out, err := os.Create(filePath)
-		if err != nil {
-			return err
-		}
-		defer out.Close()
-
-		resp, err := http.Get(url)
-		if err != nil {
+		if err := downloadVoiceFile(url, filePath, fileInfo.MD5Digest); err != nil {
 			log.Println("Failed to download", url, ":", err)
 			return err
-		}
-		defer resp.Body.Close()
-
-		h := md5.New()
-		if _, err = io.Copy(out, io.TeeReader(resp.Body, h)); err != nil {
-			return err
-		}
-		if got := hex.EncodeToString(h.Sum(nil)); got != fileInfo.MD5Digest {
-			os.Remove(filePath)
-			return fmt.Errorf("MD5 mismatch for %s: got %s, want %s", fileName, got, fileInfo.MD5Digest)
 		}
 		log.Printf("Downloaded '%s' to '%s'\n", url, filePath)
 	}
@@ -199,5 +195,40 @@ func downloadVoiceFiles(voices *Voices, voiceName string) error {
 		return err
 	}
 	DOWNLOADED_VOICES[voiceName] = voiceDetails
+	return nil
+}
+
+func downloadVoiceFile(url, filePath, expectedMD5 string) (err error) {
+	resp, err := http.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status %s", resp.Status)
+	}
+
+	out, err := os.Create(filePath)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		out.Close()
+		if err != nil {
+			os.Remove(filePath)
+		}
+	}()
+
+	h := md5.New()
+	if _, err = io.Copy(out, io.TeeReader(resp.Body, h)); err != nil {
+		return err
+	}
+
+	if got := hex.EncodeToString(h.Sum(nil)); got != expectedMD5 {
+		err = fmt.Errorf("MD5 mismatch: got %s, want %s", got, expectedMD5)
+		return err
+	}
+
 	return nil
 }
