@@ -90,7 +90,6 @@ func speedToLengthScale(speed float64) float64 {
 
 func buildPiperCmd(voice string, speaker int, lengthScale float64) *exec.Cmd {
 	cmdArgs := []string{
-		PIPER_BINARY,
 		"--model", fmt.Sprintf("%s/%s.onnx", VOICES_PATH, voice),
 		"--config", fmt.Sprintf("%s/%s.onnx.json", VOICES_PATH, voice),
 		"--json-input",
