@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -124,5 +126,45 @@ func TestDownloadVoiceFile(t *testing.T) {
 				t.Fatalf("unexpected download %q, %v", data, err)
 			}
 		})
+	}
+}
+
+func TestConcurrentVoiceDownloads(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+
+	oldPath, oldURL := VOICES_PATH, VOICES_REPO_BASE_URL
+	VOICES_PATH, VOICES_REPO_BASE_URL = t.TempDir(), server.URL
+	defer func() { VOICES_PATH, VOICES_REPO_BASE_URL = oldPath, oldURL }()
+
+	voices := Voices{}
+	for _, name := range []string{"first", "second"} {
+		voices[name] = Voice{Files: map[string]File{
+			name + ".onnx.json": {MD5Digest: "99914b932bd37a50b983c5e7c90ae93b"},
+		}}
+		defer delete(DOWNLOADED_VOICES, name)
+		defer voiceDownloadLocks.Delete(name)
+	}
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for name := range voices {
+		for range 16 {
+			wg.Go(func() {
+				<-start
+				if _, err := getVoiceDetails(&voices, name); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+	close(start)
+	wg.Wait()
+	if got := requests.Load(); got != int32(len(voices)) {
+		t.Fatalf("expected one download per voice, got %d requests", got)
 	}
 }

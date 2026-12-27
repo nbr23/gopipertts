@@ -90,7 +90,6 @@ func speedToLengthScale(speed float64) float64 {
 
 func buildPiperCmd(voice string, speaker int, lengthScale float64) *exec.Cmd {
 	cmdArgs := []string{
-		PIPER_BINARY,
 		"--model", fmt.Sprintf("%s/%s.onnx", VOICES_PATH, voice),
 		"--config", fmt.Sprintf("%s/%s.onnx.json", VOICES_PATH, voice),
 		"--json-input",
@@ -136,7 +135,7 @@ func buildFfmpegCmd(sampleRate int) *exec.Cmd {
 }
 
 func streamTTSAsMp3(c *gin.Context, voice string, speaker int, text string, sampleRate int, lengthScale float64) error {
-	if _, ok := DOWNLOADED_VOICES[voice]; !ok {
+	if _, ok := cachedVoice(voice); !ok {
 		return fmt.Errorf("voice not found: %s", voice)
 	}
 	if logInput {
@@ -149,7 +148,11 @@ func streamTTSAsMp3(c *gin.Context, voice string, speaker int, text string, samp
 	if err != nil {
 		return err
 	}
-	ffmpegCmd.Stdin = piperStdout
+
+	ffmpegStdin, err := ffmpegCmd.StdinPipe()
+	if err != nil {
+		return err
+	}
 
 	ffmpegStdout, err := ffmpegCmd.StdoutPipe()
 	if err != nil {
@@ -192,6 +195,31 @@ func streamTTSAsMp3(c *gin.Context, voice string, speaker int, text string, samp
 	}
 	piperStdin.Close()
 
+	// Peek at piper's raw PCM output before committing to a 200 response: if piper
+	// crashes or produces nothing (bad input, missing model data, etc.), ffmpeg would
+	// otherwise still happily emit a valid-looking MP3 container with an ID3 header and
+	// zero audio frames, and the client would have no way to tell the response apart
+	// from a real, successful file.
+	peekBuf := make([]byte, 4096)
+	n, peekErr := io.ReadFull(piperStdout, peekBuf)
+	if n == 0 {
+		cleanup()
+		if peekErr != nil && peekErr != io.EOF {
+			return fmt.Errorf("failed to read piper output: %v", peekErr)
+		}
+		return fmt.Errorf("piper produced no audio output for voice %q", voice)
+	}
+
+	if _, err := ffmpegStdin.Write(peekBuf[:n]); err != nil {
+		cleanup()
+		return fmt.Errorf("failed to write to ffmpeg: %v", err)
+	}
+
+	go func() {
+		io.Copy(ffmpegStdin, piperStdout)
+		ffmpegStdin.Close()
+	}()
+
 	c.Header("Content-Type", "audio/mpeg")
 	c.Header("Transfer-Encoding", "chunked")
 	c.Header("Connection", "keep-alive")
@@ -204,7 +232,7 @@ func streamTTSAsMp3(c *gin.Context, voice string, speaker int, text string, samp
 }
 
 func streamTTS(c *gin.Context, voice string, speaker int, text string, sampleRate int, channels int, bitsPerSample int, lengthScale float64) error {
-	if _, ok := DOWNLOADED_VOICES[voice]; !ok {
+	if _, ok := cachedVoice(voice); !ok {
 		return fmt.Errorf("voice not found: %s", voice)
 	}
 	if logInput {

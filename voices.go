@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // These describe the voices.json file
@@ -53,6 +54,21 @@ type VoiceDetailsAudio struct {
 }
 
 var DOWNLOADED_VOICES = make(map[string]VoiceDetails)
+var voiceCacheMu sync.RWMutex
+var voiceDownloadLocks sync.Map
+
+func cachedVoice(name string) (VoiceDetails, bool) {
+	voiceCacheMu.RLock()
+	defer voiceCacheMu.RUnlock()
+	voice, ok := DOWNLOADED_VOICES[name]
+	return voice, ok
+}
+
+func cacheVoice(name string, voice VoiceDetails) {
+	voiceCacheMu.Lock()
+	defer voiceCacheMu.Unlock()
+	DOWNLOADED_VOICES[name] = voice
+}
 
 func loadVoicesDetails() {
 	if _, err := os.Stat(VOICES_PATH); os.IsNotExist(err) {
@@ -89,7 +105,7 @@ func loadVoicesDetails() {
 			continue
 		}
 
-		DOWNLOADED_VOICES[voiceName] = voice
+		cacheVoice(voiceName, voice)
 	}
 }
 
@@ -102,14 +118,10 @@ func ensureVoices(voiceNames []string, voices *Voices) {
 }
 
 func getVoiceDetails(voices *Voices, voiceName string) (VoiceDetails, error) {
-	voice, ok := DOWNLOADED_VOICES[voiceName]
-	if !ok {
-		err := downloadVoiceFiles(voices, voiceName)
-		if err != nil {
-			return VoiceDetails{}, err
-		}
-		voice = DOWNLOADED_VOICES[voiceName]
+	if err := downloadVoiceFiles(voices, voiceName); err != nil {
+		return VoiceDetails{}, err
 	}
+	voice, _ := cachedVoice(voiceName)
 	return voice, nil
 }
 
@@ -148,13 +160,21 @@ func getAvailableVoices(voicesPath string) Voices {
 }
 
 func downloadVoiceFiles(voices *Voices, voiceName string) error {
-	if _, ok := DOWNLOADED_VOICES[voiceName]; ok {
+	if _, ok := cachedVoice(voiceName); ok {
 		return nil
 	}
 
 	voice, ok := (*voices)[voiceName]
 	if !ok {
 		return fmt.Errorf("Voice not found: %s", voiceName)
+	}
+
+	lock, _ := voiceDownloadLocks.LoadOrStore(voiceName, new(sync.Mutex))
+	mu := lock.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	if _, ok := cachedVoice(voiceName); ok {
+		return nil
 	}
 
 	for fileName, fileInfo := range voice.Files {
@@ -180,7 +200,7 @@ func downloadVoiceFiles(voices *Voices, voiceName string) error {
 	if err != nil {
 		return err
 	}
-	DOWNLOADED_VOICES[voiceName] = voiceDetails
+	cacheVoice(voiceName, voiceDetails)
 	return nil
 }
 
