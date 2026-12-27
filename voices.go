@@ -171,26 +171,8 @@ func downloadVoiceFiles(voices *Voices, voiceName string) error {
 		url := fmt.Sprintf("%s/%s", VOICES_REPO_BASE_URL, fileName)
 		log.Printf("Downloading '%s' to '%s'\n", url, filePath)
 
-		out, err := os.Create(filePath)
-		if err != nil {
+		if err := downloadVoiceFile(url, filePath, fileInfo.MD5Digest); err != nil {
 			return err
-		}
-		defer out.Close()
-
-		resp, err := http.Get(url)
-		if err != nil {
-			log.Println("Failed to download", url, ":", err)
-			return err
-		}
-		defer resp.Body.Close()
-
-		h := md5.New()
-		if _, err = io.Copy(out, io.TeeReader(resp.Body, h)); err != nil {
-			return err
-		}
-		if got := hex.EncodeToString(h.Sum(nil)); got != fileInfo.MD5Digest {
-			os.Remove(filePath)
-			return fmt.Errorf("MD5 mismatch for %s: got %s, want %s", fileName, got, fileInfo.MD5Digest)
 		}
 		log.Printf("Downloaded '%s' to '%s'\n", url, filePath)
 	}
@@ -200,4 +182,35 @@ func downloadVoiceFiles(voices *Voices, voiceName string) error {
 	}
 	DOWNLOADED_VOICES[voiceName] = voiceDetails
 	return nil
+}
+
+func downloadVoiceFile(url, filePath, digest string) error {
+	resp, err := http.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download %s: %s", url, resp.Status)
+	}
+
+	out, err := os.CreateTemp(filepath.Dir(filePath), ".voice-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name())
+
+	h := md5.New()
+	_, copyErr := io.Copy(out, io.TeeReader(resp.Body, h))
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != digest {
+		return fmt.Errorf("MD5 mismatch for %s: got %s, want %s", url, got, digest)
+	}
+	return os.Rename(out.Name(), filePath)
 }

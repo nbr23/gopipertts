@@ -1,8 +1,11 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -82,5 +85,44 @@ func TestDownloadVoiceFiles_NotInList(t *testing.T) {
 	voices := Voices{}
 	if err := downloadVoiceFiles(&voices, "missing-voice"); err == nil {
 		t.Fatal("expected error for voice not in list")
+	}
+}
+
+func TestDownloadVoiceFile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		wantErr string
+	}{
+		{"upstream error", http.StatusNotFound, "hello", "404"},
+		{"checksum mismatch", http.StatusOK, "bad", "MD5 mismatch"},
+		{"verified", http.StatusOK, "hello", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "test.onnx")
+			err := downloadVoiceFile(server.URL, path, "5d41402abc4b2a76b9719d911017c592")
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("expected %q, got %v", tc.wantErr, err)
+				}
+				if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+					t.Fatalf("expected empty cache, got %v, %v", files, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != tc.body {
+				t.Fatalf("unexpected download %q, %v", data, err)
+			}
+		})
 	}
 }

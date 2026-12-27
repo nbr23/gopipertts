@@ -1,8 +1,11 @@
+ARG VOICES_REVISION=6992629d6fdfcf57cbf19cae34e747a532a390f6
+
 FROM alpine AS voices
+ARG VOICES_REVISION
 WORKDIR /voices
 RUN apk add --no-cache curl \
         && \
-    curl -sL https://huggingface.co/rhasspy/piper-voices/resolve/main/voices.json?download=true -o voices.json
+    curl -fsSL "https://huggingface.co/rhasspy/piper-voices/resolve/${VOICES_REVISION}/voices.json" -o voices.json
 
 FROM --platform=${BUILDOS}/${BUILDARCH} golang:alpine AS builder
 WORKDIR /app
@@ -25,9 +28,11 @@ RUN apk add --no-cache curl tar gzip \
 
 
 FROM debian:latest
+ARG VOICES_REVISION
 ARG TARGETARCH
 ARG TARGETOS
 ARG TARGETVARIANT
+ENV VOICES_REVISION="${VOICES_REVISION}"
 ENV VOICES_PATH="/voices"
 ENV VOICES_JSON_PATH="/app/voices.json"
 ENV PIPER_BINARY="/usr/share/piper/piper"

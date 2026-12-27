@@ -331,3 +331,15 @@ func TestTTSGetStreamHandler_ExpiredStream(t *testing.T) {
 		t.Fatal("expected expired entry to be deleted from store")
 	}
 }
+
+func TestPiperToAudioStream_VoiceLoadFailure(t *testing.T) {
+	oldPath := VOICES_PATH
+	VOICES_PATH = t.TempDir()
+	defer func() { VOICES_PATH = oldPath }()
+	voices := Voices{"broken": {}}
+	c, w := newTestContext("GET", "/", "")
+	piperToAudioStream(c, TTSRequestInput{Text: "hello", Voice: "broken", OutputFormat: "wav"}, &voices)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", w.Code)
+	}
+}

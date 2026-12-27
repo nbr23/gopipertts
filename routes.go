@@ -156,7 +156,12 @@ func piperToAudioStream(c *gin.Context, ttsRequestInput TTSRequestInput, voices 
 
 	voice, err := getVoiceDetails(voices, ttsRequestInput.Voice)
 	if err != nil {
-		c.String(http.StatusBadRequest, "Voice not found")
+		if _, ok := (*voices)[ttsRequestInput.Voice]; !ok {
+			c.String(http.StatusBadRequest, "Voice not found")
+			return
+		}
+		log.Printf("Failed to load voice %q: %v", ttsRequestInput.Voice, err)
+		c.String(http.StatusInternalServerError, "Failed to load voice")
 		return
 	}
 	speaker, ok := voice.SpeakerIdMap[ttsRequestInput.Speaker]

@@ -12,7 +12,7 @@ var PIPER_BINARY = getEnv("PIPER_BINARY", "/usr/share/piper/piper")
 var STREAM_EXPIRATION_MINUTES = getIntEnv("STREAM_EXPIRATION_MINUTES", "15")
 var logInput = os.Getenv("LOG_INPUT") != ""
 
-const VOICES_REPO_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+var VOICES_REPO_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/" + getEnv("VOICES_REVISION", "main")
 
 func getEnv(key, defaultValue string) string {
 	value := os.Getenv(key)
