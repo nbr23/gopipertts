@@ -169,29 +169,11 @@ func piperToAudioStream(c *gin.Context, ttsRequestInput TTSRequestInput, voices 
 		speaker = 0
 	}
 
-	sampleRate := voice.Audio.SampleRate
-	lengthScale := speedToLengthScale(ttsRequestInput.Speed)
-	channels := 1
-	bitsPerSample := 16
-
-	if ttsRequestInput.OutputFormat == "mp3" {
-		if err := streamTTSAsMp3(c, ttsRequestInput.Voice, speaker, ttsRequestInput.Text, sampleRate, lengthScale); err != nil {
-			log.Printf("Error streaming MP3 TTS: %v", err)
-		}
-		return
-	}
-
-	err = writeWavStreamHttpHeaders(c, sampleRate, channels, bitsPerSample)
-	if err != nil {
-		log.Printf("error writting http headers: %v", err)
-		c.String(http.StatusInternalServerError, "Error streaming TTS")
-		return
-	}
-
-	err = streamTTS(c, ttsRequestInput.Voice, speaker, ttsRequestInput.Text, sampleRate, channels, bitsPerSample, lengthScale)
-	if err != nil {
+	if err := streamTTS(c, ttsRequestInput, speaker, voice.Audio.SampleRate); err != nil {
 		log.Printf("Error streaming TTS: %v", err)
-		c.String(http.StatusInternalServerError, "Error streaming TTS")
+		if !c.Writer.Written() {
+			c.String(http.StatusInternalServerError, "Error streaming TTS")
+		}
 	}
 }
 

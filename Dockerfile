@@ -1,11 +1,12 @@
-ARG VOICES_REVISION=6992629d6fdfcf57cbf19cae34e747a532a390f6
+ARG VOICES_REVISION=e21c7de8d4eab79b902f0d61e662b3f21664b8d2
 
 FROM alpine AS voices
 ARG VOICES_REVISION
 WORKDIR /voices
-RUN apk add --no-cache curl \
-        && \
-    curl -fsSL "https://huggingface.co/rhasspy/piper-voices/resolve/${VOICES_REVISION}/voices.json" -o voices.json
+# This snapshot lists a missing model, two unsupported pinyin voices and a withdrawn recording.
+RUN apk add --no-cache curl jq \
+    && curl -fsSL "https://huggingface.co/rhasspy/piper-voices/resolve/${VOICES_REVISION}/voices.json" -o catalog.json \
+    && jq -e 'del(.["no_NO-nvcc-medium", "zh_CN-chaowen-medium", "zh_CN-xiao_ya-medium", "pl_PL-bass-high"])' catalog.json > voices.json
 
 FROM --platform=${BUILDOS}/${BUILDARCH} golang:alpine AS builder
 WORKDIR /app

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,6 +13,15 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if pcm, ok := os.LookupEnv("GOPIPERTTS_TEST_PCM"); ok {
+		if filepath.Base(os.Args[0]) == "ffmpeg" {
+			io.Copy(os.Stdout, os.Stdin)
+		} else {
+			io.Copy(io.Discard, os.Stdin)
+			io.WriteString(os.Stdout, pcm)
+		}
+		return
+	}
 	gin.SetMode(gin.TestMode)
 	m.Run()
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -341,5 +343,54 @@ func TestPiperToAudioStream_VoiceLoadFailure(t *testing.T) {
 	piperToAudioStream(c, TTSRequestInput{Text: "hello", Voice: "broken", OutputFormat: "wav"}, &voices)
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d", w.Code)
+	}
+}
+
+func TestPiperToAudioStream_Output(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPiper := PIPER_BINARY
+	PIPER_BINARY = binary
+	defer func() { PIPER_BINARY = oldPiper }()
+
+	dir := t.TempDir()
+	if err := os.Symlink(binary, filepath.Join(dir, "ffmpeg")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	const name = "test-stream"
+	cacheVoice(name, VoiceDetails{Audio: VoiceDetailsAudio{SampleRate: 22050}})
+	defer delete(DOWNLOADED_VOICES, name)
+
+	for _, tc := range []struct {
+		format, pcm, contentType string
+		status                   int
+	}{
+		{"wav", "", "text/plain", http.StatusInternalServerError},
+		{"mp3", "", "text/plain", http.StatusInternalServerError},
+		{"wav", "x", "text/plain", http.StatusInternalServerError},
+		{"wav", "abcd", "audio/wav", http.StatusOK},
+		{"mp3", "abcd", "audio/mpeg", http.StatusOK},
+	} {
+		t.Run(tc.format+"-"+tc.pcm, func(t *testing.T) {
+			t.Setenv("GOPIPERTTS_TEST_PCM", tc.pcm)
+			c, w := newTestContext("GET", "/api/tts", "")
+			input := TTSRequestInput{Text: "hello", Voice: name, OutputFormat: tc.format}
+			piperToAudioStream(c, input, &Voices{})
+			if w.Code != tc.status || !strings.HasPrefix(w.Header().Get("Content-Type"), tc.contentType) {
+				t.Fatalf("got %d %q", w.Code, w.Header().Get("Content-Type"))
+			}
+			want := tc.pcm
+			if tc.status != http.StatusOK {
+				want = "Error streaming TTS"
+			} else if tc.format == "wav" {
+				want = string(generateWAVHeader(22050, 1, 16)) + want
+			}
+			if w.Body.String() != want {
+				t.Fatalf("got %q, want %q", w.Body.String(), want)
+			}
+		})
 	}
 }

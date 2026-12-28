@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/md5"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -166,5 +168,67 @@ func TestConcurrentVoiceDownloads(t *testing.T) {
 	wg.Wait()
 	if got := requests.Load(); got != int32(len(voices)) {
 		t.Fatalf("expected one download per voice, got %d requests", got)
+	}
+}
+
+func TestVoiceCacheAcrossRevisions(t *testing.T) {
+	const name = "test-revision"
+	const model = name + ".onnx"
+	const config = model + ".json"
+	files := map[string]string{
+		model:  "new",
+		config: `{"audio":{"sample_rate":22050}}`,
+	}
+	voice := Voice{Files: make(map[string]File)}
+	for path, data := range files {
+		voice.Files[path] = File{
+			SizeBytes: int64(len(data)),
+			MD5Digest: fmt.Sprintf("%x", md5.Sum([]byte(data))),
+		}
+	}
+	voices := Voices{name: voice}
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Write([]byte(files[filepath.Base(r.URL.Path)]))
+	}))
+	defer server.Close()
+
+	oldPath, oldURL := VOICES_PATH, VOICES_REPO_BASE_URL
+	VOICES_PATH, VOICES_REPO_BASE_URL = t.TempDir(), server.URL
+	defer func() { VOICES_PATH, VOICES_REPO_BASE_URL = oldPath, oldURL }()
+	defer delete(DOWNLOADED_VOICES, name)
+	defer delete(DOWNLOADED_VOICES, "custom")
+	defer voiceDownloadLocks.Delete(name)
+	for path, data := range map[string]string{
+		model:              "old",
+		config:             `{"audio":{"sample_rate":16000}}`,
+		"custom.onnx":      "local",
+		"custom.onnx.json": files[config],
+	} {
+		if err := os.WriteFile(filepath.Join(VOICES_PATH, path), []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for range 2 {
+		delete(DOWNLOADED_VOICES, name)
+		loadVoicesDetails(voices)
+		if _, ok := cachedVoice("custom"); !ok {
+			t.Fatal("missing local voice")
+		}
+		got, err := getVoiceDetails(&voices, name)
+		if err != nil || got.Audio.SampleRate != 22050 {
+			t.Fatalf("got voice %+v, %v", got, err)
+		}
+		if n := requests.Load(); n != 2 {
+			t.Fatalf("expected one download per stale file, got %d", n)
+		}
+		for path, want := range files {
+			data, err := os.ReadFile(filepath.Join(VOICES_PATH, path))
+			if err != nil || string(data) != want {
+				t.Fatalf("got %q, %v for %s", data, err, path)
+			}
+		}
 	}
 }

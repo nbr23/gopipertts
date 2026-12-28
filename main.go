@@ -26,7 +26,7 @@ func main() {
 	}
 
 	voices := getAvailableVoices(VOICES_JSON_PATH)
-	loadVoicesDetails()
+	loadVoicesDetails(voices)
 	ensureVoices(strings.Split(preloadVoices, ","), &voices)
 	requestsMap := initTTSRequestsStore()
 

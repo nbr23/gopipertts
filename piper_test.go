@@ -33,14 +33,14 @@ func hasFlagWithValue(args []string, flag, value string) bool {
 }
 
 func TestBuildPiperCmd_LengthScale(t *testing.T) {
-	cmd := buildPiperCmd("en_US-amy-low", 0, 0.5)
+	cmd := buildPiperCmd(t.Context(), "en_US-amy-low", 0, 0.5)
 	if !hasFlagWithValue(cmd.Args, "--length-scale", "0.5") {
 		t.Fatalf("expected --length-scale 0.5 in args, got %v", cmd.Args)
 	}
 }
 
 func TestBuildPiperCmd_NormalSpeedOmitsLengthScale(t *testing.T) {
-	cmd := buildPiperCmd("en_US-amy-low", 0, 1.0)
+	cmd := buildPiperCmd(t.Context(), "en_US-amy-low", 0, 1.0)
 	for _, a := range cmd.Args {
 		if a == "--length-scale" {
 			t.Fatalf("expected no --length-scale at speed 1.0, got %v", cmd.Args)
@@ -49,7 +49,7 @@ func TestBuildPiperCmd_NormalSpeedOmitsLengthScale(t *testing.T) {
 }
 
 func TestBuildPiperCmd_NonPositiveLengthScaleOmitsFlag(t *testing.T) {
-	cmd := buildPiperCmd("en_US-amy-low", 0, 0)
+	cmd := buildPiperCmd(t.Context(), "en_US-amy-low", 0, 0)
 	for _, a := range cmd.Args {
 		if a == "--length-scale" {
 			t.Fatalf("expected no --length-scale for non-positive value, got %v", cmd.Args)
@@ -58,7 +58,7 @@ func TestBuildPiperCmd_NonPositiveLengthScaleOmitsFlag(t *testing.T) {
 }
 
 func TestBuildPiperCmd_SpeakerId(t *testing.T) {
-	cmd := buildPiperCmd("en_US-amy-low", 3, 1.0)
+	cmd := buildPiperCmd(t.Context(), "en_US-amy-low", 3, 1.0)
 	if !hasFlagWithValue(cmd.Args, "--speaker-id", "3") {
 		t.Fatalf("expected --speaker-id 3 in args, got %v", cmd.Args)
 	}

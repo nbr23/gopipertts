@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -70,7 +71,7 @@ func cacheVoice(name string, voice VoiceDetails) {
 	DOWNLOADED_VOICES[name] = voice
 }
 
-func loadVoicesDetails() {
+func loadVoicesDetails(voices Voices) {
 	if _, err := os.Stat(VOICES_PATH); os.IsNotExist(err) {
 		os.Mkdir(VOICES_PATH, 0755)
 	}
@@ -84,20 +85,16 @@ func loadVoicesDetails() {
 		if file.IsDir() {
 			continue
 		}
-		voiceName := file.Name()
-		if filepath.Ext(voiceName) != ".json" {
+		voiceName, ok := strings.CutSuffix(file.Name(), ".onnx.json")
+		if !ok {
 			continue
 		}
-		voiceName = voiceName[:len(voiceName)-5]
-		if filepath.Ext(voiceName) != ".onnx" {
+		if _, managed := voices[voiceName]; managed {
 			continue
 		}
-
-		if _, err := os.Stat(fmt.Sprintf("%s/%s", VOICES_PATH, voiceName)); os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(VOICES_PATH, voiceName+".onnx")); err != nil {
 			continue
 		}
-
-		voiceName = voiceName[:len(voiceName)-5]
 
 		voice, err := parseVoiceDetails(fmt.Sprintf("%s/%s", VOICES_PATH, file.Name()))
 		if err != nil {
@@ -183,8 +180,11 @@ func downloadVoiceFiles(voices *Voices, voiceName string) error {
 			continue
 		}
 		filePath := fmt.Sprintf("%s/%s", VOICES_PATH, baseFilename)
-		if _, err := os.Stat(filePath); err == nil {
-			log.Println("File already exists, skipping download", filePath)
+		valid, err := voiceFileMatches(filePath, fileInfo)
+		if err != nil {
+			return err
+		}
+		if valid {
 			continue
 		}
 
@@ -202,6 +202,30 @@ func downloadVoiceFiles(voices *Voices, voiceName string) error {
 	}
 	cacheVoice(voiceName, voiceDetails)
 	return nil
+}
+
+func voiceFileMatches(path string, expected File) (bool, error) {
+	file, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return false, err
+	}
+	if expected.SizeBytes > 0 && info.Size() != expected.SizeBytes {
+		return false, nil
+	}
+	h := md5.New()
+	if _, err := io.Copy(h, file); err != nil {
+		return false, err
+	}
+	return hex.EncodeToString(h.Sum(nil)) == expected.MD5Digest, nil
 }
 
 func downloadVoiceFile(url, filePath, digest string) error {

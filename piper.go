@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -39,43 +43,23 @@ func killAllProcesses() {
 	}
 }
 
-func streamWavData(c *gin.Context, audioData io.Reader) {
+func streamAudio(c *gin.Context, audio io.Reader) error {
 	buffer := make([]byte, 4096)
-	streaming := true
-
-	done := make(chan bool)
-
-	go func() {
-		<-c.Request.Context().Done()
-		done <- true
-	}()
-
-	for streaming {
-		select {
-		case <-done:
-			streaming = false
-			break
-		default:
-			n, err := audioData.Read(buffer)
-			if err != nil {
-				if err != io.EOF {
-					log.Printf("error reading audio data: %v", err)
-				}
-				streaming = false
-				break
+	for {
+		n, err := audio.Read(buffer)
+		if n > 0 {
+			if _, writeErr := c.Writer.Write(buffer[:n]); writeErr != nil {
+				return writeErr
 			}
-
-			if n > 0 {
-				if _, err := c.Writer.Write(buffer[:n]); err != nil {
-					log.Printf("error writing to client: %v", err)
-					streaming = false
-					break
-				}
-				c.Writer.Flush()
-			}
+			c.Writer.Flush()
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 	}
-
 }
 
 // speedToLengthScale converts a playback speed multiplier into piper's
@@ -88,7 +72,7 @@ func speedToLengthScale(speed float64) float64 {
 	return 1.0 / speed
 }
 
-func buildPiperCmd(voice string, speaker int, lengthScale float64) *exec.Cmd {
+func buildPiperCmd(ctx context.Context, voice string, speaker int, lengthScale float64) *exec.Cmd {
 	cmdArgs := []string{
 		"--model", fmt.Sprintf("%s/%s.onnx", VOICES_PATH, voice),
 		"--config", fmt.Sprintf("%s/%s.onnx.json", VOICES_PATH, voice),
@@ -101,179 +85,89 @@ func buildPiperCmd(voice string, speaker int, lengthScale float64) *exec.Cmd {
 	if lengthScale > 0 && lengthScale != 1.0 {
 		cmdArgs = append(cmdArgs, "--length-scale", strconv.FormatFloat(lengthScale, 'f', -1, 64))
 	}
-	return exec.Command(PIPER_BINARY, cmdArgs...)
+	return exec.CommandContext(ctx, PIPER_BINARY, cmdArgs...)
 }
 
-func writeInputToPiper(stdin io.WriteCloser, text string) error {
-	ttsObj := map[string]interface{}{
-		"text": text,
-	}
-
-	jsonStr, err := json.Marshal(ttsObj)
-	if err != nil {
-		return err
-	}
-
-	_, err = io.WriteString(stdin, string(jsonStr))
-	if err != nil {
-		return fmt.Errorf("failed writing to piper stdin: %v", err)
-	}
-
-	return nil
-}
-
-func buildFfmpegCmd(sampleRate int) *exec.Cmd {
-	return exec.Command("ffmpeg",
+func buildFfmpegCmd(ctx context.Context, sampleRate int) *exec.Cmd {
+	return exec.CommandContext(ctx, "ffmpeg",
 		"-f", "s16le",
 		"-ar", strconv.Itoa(sampleRate),
 		"-ac", "1",
 		"-i", "pipe:0",
 		"-f", "mp3",
 		"-codec:a", "libmp3lame",
+		"-id3v2_version", "0",
 		"pipe:1",
 	)
 }
 
-func streamTTSAsMp3(c *gin.Context, voice string, speaker int, text string, sampleRate int, lengthScale float64) error {
-	if _, ok := cachedVoice(voice); !ok {
-		return fmt.Errorf("voice not found: %s", voice)
+func startAudioCommand(cmd *exec.Cmd) (io.ReadCloser, error) {
+	cmd.Stderr = os.Stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
 	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	trackProcess(cmd.Process)
+	return stdout, nil
+}
+
+func finishAudioCommand(cmd *exec.Cmd, streamErr error) error {
+	defer untrackProcess(cmd.Process)
+	if streamErr != nil {
+		cmd.Process.Kill()
+	}
+	return errors.Join(streamErr, cmd.Wait())
+}
+
+func streamTTS(c *gin.Context, input TTSRequestInput, speaker, sampleRate int) (err error) {
 	if logInput {
-		fmt.Println(strconv.Quote(text))
+		fmt.Println(strconv.Quote(input.Text))
 	}
-	piperCmd := buildPiperCmd(voice, speaker, lengthScale)
-	ffmpegCmd := buildFfmpegCmd(sampleRate)
-
-	piperStdout, err := piperCmd.StdoutPipe()
+	data, err := json.Marshal(map[string]string{"text": input.Text})
 	if err != nil {
 		return err
 	}
-
-	ffmpegStdin, err := ffmpegCmd.StdinPipe()
+	ctx := c.Request.Context()
+	piper := buildPiperCmd(ctx, input.Voice, speaker, speedToLengthScale(input.Speed))
+	piper.Stdin = bytes.NewReader(data)
+	log.Println("running piper command:", piper)
+	stdout, err := startAudioCommand(piper)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to start piper: %w", err)
+	}
+	defer func() { err = finishAudioCommand(piper, err) }()
+
+	pcm := bufio.NewReader(stdout)
+	if _, err := pcm.Peek(2); err != nil {
+		return fmt.Errorf("piper produced no audio for voice %q: %w", input.Voice, err)
 	}
 
-	ffmpegStdout, err := ffmpegCmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-
-	piperCmd.Stderr = os.Stderr
-	ffmpegCmd.Stderr = os.Stderr
-
-	piperStdin, err := piperCmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-
-	if err := ffmpegCmd.Start(); err != nil {
-		return fmt.Errorf("failed to start ffmpeg: %v", err)
-	}
-	trackProcess(ffmpegCmd.Process)
-	if err := piperCmd.Start(); err != nil {
-		ffmpegCmd.Process.Kill()
-		ffmpegCmd.Wait()
-		untrackProcess(ffmpegCmd.Process)
-		return fmt.Errorf("failed to start piper: %v", err)
-	}
-	trackProcess(piperCmd.Process)
-
-	cleanup := func() {
-		piperCmd.Process.Kill()
-		piperCmd.Wait()
-		untrackProcess(piperCmd.Process)
-		ffmpegCmd.Process.Kill()
-		ffmpegCmd.Wait()
-		untrackProcess(ffmpegCmd.Process)
-	}
-
-	if err := writeInputToPiper(piperStdin, text); err != nil {
-		piperStdin.Close()
-		cleanup()
-		return err
-	}
-	piperStdin.Close()
-
-	// Peek at piper's raw PCM output before committing to a 200 response: if piper
-	// crashes or produces nothing (bad input, missing model data, etc.), ffmpeg would
-	// otherwise still happily emit a valid-looking MP3 container with an ID3 header and
-	// zero audio frames, and the client would have no way to tell the response apart
-	// from a real, successful file.
-	peekBuf := make([]byte, 4096)
-	n, peekErr := io.ReadFull(piperStdout, peekBuf)
-	if n == 0 {
-		cleanup()
-		if peekErr != nil && peekErr != io.EOF {
-			return fmt.Errorf("failed to read piper output: %v", peekErr)
+	if input.OutputFormat == "wav" {
+		if err := writeWavStreamHttpHeaders(c, sampleRate, 1, 16); err != nil {
+			return err
 		}
-		return fmt.Errorf("piper produced no audio output for voice %q", voice)
+		return streamAudio(c, pcm)
 	}
 
-	if _, err := ffmpegStdin.Write(peekBuf[:n]); err != nil {
-		cleanup()
-		return fmt.Errorf("failed to write to ffmpeg: %v", err)
+	ffmpeg := buildFfmpegCmd(ctx, sampleRate)
+	ffmpeg.Stdin = pcm
+	output, err := startAudioCommand(ffmpeg)
+	if err != nil {
+		return fmt.Errorf("failed to start ffmpeg: %w", err)
 	}
+	defer func() { err = finishAudioCommand(ffmpeg, err) }()
+	defer stdout.Close()
 
-	go func() {
-		io.Copy(ffmpegStdin, piperStdout)
-		ffmpegStdin.Close()
-	}()
-
+	mp3 := bufio.NewReader(output)
+	if _, err := mp3.Peek(1); err != nil {
+		return fmt.Errorf("ffmpeg produced no output: %w", err)
+	}
 	c.Header("Content-Type", "audio/mpeg")
 	c.Header("Transfer-Encoding", "chunked")
 	c.Header("Connection", "keep-alive")
 	c.Writer.WriteHeader(http.StatusOK)
-
-	streamWavData(c, ffmpegStdout)
-
-	cleanup()
-	return nil
-}
-
-func streamTTS(c *gin.Context, voice string, speaker int, text string, sampleRate int, channels int, bitsPerSample int, lengthScale float64) error {
-	if _, ok := cachedVoice(voice); !ok {
-		return fmt.Errorf("voice not found: %s", voice)
-	}
-	if logInput {
-		fmt.Println(strconv.Quote(text))
-	}
-	cmd := buildPiperCmd(voice, speaker, lengthScale)
-	log.Println("running piper command:", cmd)
-
-	cmd.Stderr = os.Stderr
-
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("failed to start piper: %v", err)
-	}
-	trackProcess(cmd.Process)
-
-	cleanup := func() {
-		cmd.Process.Kill()
-		cmd.Wait()
-		untrackProcess(cmd.Process)
-	}
-
-	if err := writeInputToPiper(stdin, text); err != nil {
-		stdin.Close()
-		log.Printf("error writing to piper: %v", err)
-		cleanup()
-		return err
-	}
-	stdin.Close()
-
-	streamWavData(c, stdout)
-
-	cleanup()
-	return nil
+	return streamAudio(c, mp3)
 }
