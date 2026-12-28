@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -64,5 +65,36 @@ func TestBuildPiperCmd_SpeakerId(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(cmd.Args, " "), "en_US-amy-low.onnx") {
 		t.Fatalf("expected model path in args, got %v", cmd.Args)
+	}
+}
+
+func TestBuildPiperInput_SpeakerId(t *testing.T) {
+	data, err := buildPiperInput("hello", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["speaker_id"] != float64(3) {
+		t.Fatalf("expected speaker_id 3 in json input, got %v", payload)
+	}
+	if payload["text"] != "hello" {
+		t.Fatalf("expected text in json input, got %v", payload)
+	}
+}
+
+func TestBuildPiperInput_NoSpeakerForDefault(t *testing.T) {
+	data, err := buildPiperInput("hello", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := payload["speaker_id"]; ok {
+		t.Fatalf("expected no speaker_id for speaker 0, got %v", payload)
 	}
 }

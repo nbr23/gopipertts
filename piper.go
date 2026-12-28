@@ -122,11 +122,23 @@ func finishAudioCommand(cmd *exec.Cmd, streamErr error) error {
 	return errors.Join(streamErr, cmd.Wait())
 }
 
+// buildPiperInput marshals the JSON line fed to piper on stdin. The speaker
+// must be passed here rather than (only) via the --speaker-id CLI flag:
+// released piper binaries ignore --speaker-id, but honor the per-line
+// "speaker_id" field of --json-input.
+func buildPiperInput(text string, speaker int) ([]byte, error) {
+	payload := map[string]interface{}{"text": text}
+	if speaker > 0 {
+		payload["speaker_id"] = speaker
+	}
+	return json.Marshal(payload)
+}
+
 func streamTTS(c *gin.Context, input TTSRequestInput, speaker, sampleRate int) (err error) {
 	if logInput {
 		fmt.Println(strconv.Quote(input.Text))
 	}
-	data, err := json.Marshal(map[string]string{"text": input.Text})
+	data, err := buildPiperInput(input.Text, speaker)
 	if err != nil {
 		return err
 	}
