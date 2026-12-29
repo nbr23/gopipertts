@@ -28,7 +28,9 @@ RUN export CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVA
             -exec cp {} "licenses/$path/" \; || exit 1; \
     done
 
-FROM debian:trixie-slim AS piper
+FROM debian:forky-slim@sha256:bb5ddb306e3f22778718ecf5a431d5238d01301ff307429a3f0ca9f3fbd0015c AS base
+
+FROM base AS piper
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential ca-certificates cmake curl git libonnxruntime-dev libsonic-dev
@@ -60,14 +62,14 @@ RUN mkdir licenses/espeak-ng licenses/open-jtalk licenses/mecab licenses/nlohman
         COPYING licenses Dockerfile README.md setup.py libpiper build/espeak_ng/src/espeak_ng_external \
         build/open_jtalk/src/openjtalk_external
 
-FROM debian:trixie-slim AS runtime
+FROM base AS runtime
 ENV VOICES_PATH="/voices"
 ENV VOICES_JSON_PATH="/app/voices.json"
 ENV PORT="8080"
 ENV GIN_MODE=release
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl ca-certificates ffmpeg libonnxruntime1.21 open-jtalk-mecab-naist-jdic \
+    curl ca-certificates ffmpeg libonnxruntime1.32 open-jtalk-mecab-naist-jdic \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=piper /opt/piper/ /usr/share/piper/

@@ -88,7 +88,7 @@ The image pins the [voice catalog](https://huggingface.co/rhasspy/piper-voices) 
 | `/usr/share/piper/source.tar.gz` | Source of Piper, espeak-ng and Open JTalk as built for the image |
 | `/usr/share/doc/*/copyright` | Notices for the Debian packages |
 
-To rebuild the native engine from the archive on Debian trixie, without fetching its sources again:
+To rebuild the native engine from the archive on Debian forky, without fetching its sources again:
 
 ```bash
 docker run --rm --entrypoint cat nbr23/gopipertts \
