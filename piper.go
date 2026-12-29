@@ -80,7 +80,7 @@ func buildPiperCmd(ctx context.Context, voice string, speaker int, lengthScale f
 		"--output-raw",
 	}
 	if speaker > 0 {
-		cmdArgs = append(cmdArgs, "--speaker-id", strconv.Itoa(speaker))
+		cmdArgs = append(cmdArgs, "--speaker", strconv.Itoa(speaker))
 	}
 	if lengthScale > 0 && lengthScale != 1.0 {
 		cmdArgs = append(cmdArgs, "--length-scale", strconv.FormatFloat(lengthScale, 'f', -1, 64))

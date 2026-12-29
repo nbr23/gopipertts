@@ -59,8 +59,8 @@ func TestBuildPiperCmd_NonPositiveLengthScaleOmitsFlag(t *testing.T) {
 
 func TestBuildPiperCmd_SpeakerId(t *testing.T) {
 	cmd := buildPiperCmd(t.Context(), "en_US-amy-low", 3, 1.0)
-	if !hasFlagWithValue(cmd.Args, "--speaker-id", "3") {
-		t.Fatalf("expected --speaker-id 3 in args, got %v", cmd.Args)
+	if !hasFlagWithValue(cmd.Args, "--speaker", "3") {
+		t.Fatalf("expected --speaker 3 in args, got %v", cmd.Args)
 	}
 	if !strings.Contains(strings.Join(cmd.Args, " "), "en_US-amy-low.onnx") {
 		t.Fatalf("expected model path in args, got %v", cmd.Args)
