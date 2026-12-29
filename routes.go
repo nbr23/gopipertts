@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-//go:embed static/index.html
+//go:embed static/index.html static/style.css static/app.js
 var staticFiles embed.FS
 
 type TTSRequestInput struct {

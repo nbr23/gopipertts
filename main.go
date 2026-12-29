@@ -39,6 +39,8 @@ func main() {
 	})
 	r.Use(gin.Logger())
 	r.GET("/", homeHandler)
+	r.StaticFileFS("/style.css", "static/style.css", http.FS(staticFiles))
+	r.StaticFileFS("/app.js", "static/app.js", http.FS(staticFiles))
 	r.GET("/api/voices", voicesHandler(&voices))
 	r.POST("/api/tts", ttsHandler(&voices))
 	r.GET("/api/tts", ttsHandler(&voices))

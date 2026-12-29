@@ -1,278 +1,245 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TTS Voice Selection</title>
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            max-width: 800px;
-            margin: 20px auto;
-            padding: 0 20px;
-        }
-        .form-group {
-            margin-bottom: 20px;
-            display: flex;
-            align-items: center;
-        }
-        label {
-            display: block;
-            margin-bottom: 5px;
-            font-weight: bold;
-        }
-        select, textarea {
-            width: 100%;
-            padding: 8px;
-            border: 1px solid #ddd;
-            border-radius: 4px;
-        }
-        textarea {
-            min-height: 150px;
-        }
-        button {
-            background-color: #4CAF50;
-            color: white;
-            padding: 10px 20px;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-        }
-        button:hover {
-            background-color: #45a049;
-        }
-        .copy-button {
-            background-color: #008CBA;
-            margin-left: 10px;
-            flex-shrink: 0;
-        }
-        .copy-button:hover {
-            background-color: #007BB5;
-        }
-        .audio-container {
-            margin-top: 20px;
-            border: 1px solid #ddd;
-            border-radius: 8px;
-            padding: 15px;
-            background-color: #f9f9f9;
-        }
-        .audio-controls {
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-        }
-        .audio-player {
-            width: 100%;
-        }
-    </style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Text to Speech · gopipertts</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath stroke='%23f45223' stroke-width='2.6' stroke-linecap='round' d='M2 10v4m4-8v12m4-16v20m4-15v10m4-13v16m4-10v4'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js" defer></script>
 </head>
 <body>
-    <h1>Text-to-Speech</h1>
-    <form id="ttsForm">
-        <label for="textInput">Text to speak:</label>
-        <div class="form-group">
-            <textarea id="textInput"></textarea>
-        </div>
-        
-        <label for="languageSelect">Language:</label>
-        <div class="form-group">
-            <select id="languageSelect"></select>
-        </div>
-        
-        <label for="voiceSelect">Voice:</label>
-        <div class="form-group">
-            <select id="voiceSelect"></select>
-            <button type="button" class="copy-button" onclick="copyVoice()">Copy</button>
-        </div>
-        
-        <label for="speakerSelect">Speaker:</label>
-        <div class="form-group">
-            <select id="speakerSelect"></select>
-            <button type="button" class="copy-button" onclick="copySpeaker()">Copy</button>
-        </div>
-
-        <label for="speedSelect">Speed:</label>
-        <div class="form-group">
-            <select id="speedSelect">
-                <option value="0.5">0.5x</option>
-                <option value="0.75">0.75x</option>
-                <option value="1" selected>1x</option>
-                <option value="1.25">1.25x</option>
-                <option value="1.5">1.5x</option>
-                <option value="2">2x</option>
-            </select>
-        </div>
-
-        <label for="formatSelect">Format:</label>
-        <div class="form-group">
-            <select id="formatSelect">
-                <option value="wav">WAV</option>
-                <option value="mp3">MP3</option>
-            </select>
-        </div>
-
-        <label for="streamToggle">Stream audio:</label>
-        <div class="form-group">
-            <input type="checkbox" id="streamToggle" checked>
-        </div>
-
-        <button type="submit">Speak!</button>
-        <button type="button" id="downloadButton" disabled hidden>Download Audio</button>
-
-        <div class="audio-container">
-            <div class="audio-controls">
-                <audio id="audioPlayer" class="audio-player" controls></audio>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <defs>
+            <path id="wave" d="M2 10v4m4-8v12m4-16v20m4-15v10m4-13v16m4-10v4"/>
+            <g id="copy">
+                <rect x="8" y="8" width="12" height="13" rx="2"/>
+                <path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/>
+            </g>
+            <path id="down" d="m6 9 6 6 6-6"/>
+            <path id="close" d="m6 6 12 12M18 6 6 18"/>
+        </defs>
+    </svg>
+    <header>
+        <div class="wrap bar">
+            <div class="brand">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wave"/></svg>
+                gopipertts
             </div>
+            <button id="shortcuts" aria-label="Keyboard shortcuts">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="1.5" y="5" width="21" height="14" rx="3"/>
+                    <path d="M5 9h.1M8.5 9h.1M12 9h.1M15.5 9h.1M19 9h.1M5 12h.1M8.5 12h.1M12 12h.1M15.5 12h.1M19 12h.1M9 15h6"/>
+                </svg>
+                Shortcuts
+            </button>
+            <button class="icon" id="theme" aria-label="Switch to dark mode">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path class="moon" d="M20.8 13.3A9 9 0 0 1 10.7 3.2a9 9 0 1 0 10.1 10.1Z"/>
+                    <g class="sun">
+                        <circle cx="12" cy="12" r="4"/>
+                        <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+                    </g>
+                </svg>
+            </button>
         </div>
-    </form>
+    </header>
+    <main class="wrap">
+        <div class="title">
+            <h1>Text to Speech</h1>
+            <svg id="signal" viewBox="0 0 760 108" preserveAspectRatio="none" aria-hidden="true">
+                <linearGradient id="ink">
+                    <stop stop-color="currentColor" stop-opacity="0"/>
+                    <stop offset=".25" stop-color="currentColor" stop-opacity=".52"/>
+                    <stop offset=".65" stop-color="currentColor"/>
+                    <stop offset=".9" stop-color="currentColor" stop-opacity=".7"/>
+                    <stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+                </linearGradient>
+                <g stroke="url(#ink)" fill="none"/>
+            </svg>
+        </div>
 
-    <script>
-        let voices = [];
+        <form id="ttsForm">
+            <section class="editor panel" aria-labelledby="textLabel">
+                <div class="writing">
+                    <div class="row">
+                        <h2 id="textLabel">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V4h16v3M12 4v16m-4 0h8"/></svg>
+                            <label for="textInput">Text input</label>
+                        </h2>
+                        <button type="button" id="sample">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="3" y="3" width="18" height="18" rx="4"/>
+                                <path stroke-width="2.7" d="M8 8h.01M16 8h.01M12 12h.01M8 16h.01M16 16h.01"/>
+                            </svg>
+                            Try sample
+                        </button>
+                        <button type="button" class="icon" id="clear" title="Clear text" aria-label="Clear text" disabled>
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 6h18M9 6V3h6v3M5 6l1 13q0 2 2 2h8q2 0 2-2l1-13M10 10v7m4-7v7"/>
+                            </svg>
+                        </button>
+                    </div>
+                    <textarea id="textInput" dir="auto" placeholder="Type or paste your text here…" required></textarea>
+                    <div class="row stats">
+                        <span id="count">0 characters</span>
+                        <button type="button" class="icon" id="expand" aria-label="Expand editor" title="Expand editor">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path class="open" d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/>
+                                <path class="shrink" d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="actions row">
+                    <label class="switch">
+                        <input type="checkbox" id="streamToggle" role="switch" checked>
+                        Stream audio
+                    </label>
+                    <button type="button" class="icon" id="help" popovertarget="streamInfo" aria-label="About streaming">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.2"/>
+                        </svg>
+                    </button>
+                    <div id="streamInfo" popover>Start playing as speech is generated. Streaming is available for WAV only.</div>
+                    <button type="submit" id="generate" disabled>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wave"/></svg>
+                        <span>Generate speech</span>
+                    </button>
+                </div>
+            </section>
 
-        async function fetchVoices() {
-            try {
-                const response = await fetch(`${window.location.pathname}api/voices`);
-                voices = Object.values(await response.json());
-                initializeForm();
-            } catch (error) {
-                console.error('Error fetching voices:', error);
-            }
-        }
+            <section class="settings panel" aria-labelledby="settingsLabel">
+                <div class="row">
+                    <h2 id="settingsLabel">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 7h4m5 0h9M3 17h9m5 0h4"/>
+                            <circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>
+                        </svg>
+                        Voice settings
+                    </h2>
+                    <button class="icon" type="button" id="reset" title="Reset voice settings" aria-label="Reset voice settings" disabled>
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 4v6h6M3.5 10A8.5 8.5 0 1 1 5 17"/>
+                        </svg>
+                    </button>
+                </div>
+                <div class="field">
+                    <label for="languageSelect">Language</label>
+                    <div class="select">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>
+                        </svg>
+                        <select id="languageSelect" disabled><option>Loading…</option></select>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#down"/></svg>
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="voiceSelect">Voice</label>
+                    <div class="row">
+                        <div class="select">
+                            <span id="avatar" aria-hidden="true"></span>
+                            <select id="voiceSelect" disabled></select>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#down"/></svg>
+                        </div>
+                        <button class="icon copy" id="copyVoice" type="button" aria-label="Copy voice ID" disabled>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#copy"/></svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="field" id="speakerField" hidden>
+                    <label for="speakerSelect">Speaker</label>
+                    <div class="row">
+                        <div class="select">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <circle cx="12" cy="8" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/>
+                            </svg>
+                            <select id="speakerSelect"></select>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#down"/></svg>
+                        </div>
+                        <button class="icon copy" id="copySpeaker" type="button" aria-label="Copy speaker ID">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#copy"/></svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="field speed">
+                    <label for="speedSelect">Speed</label>
+                    <output for="speedSelect" id="rate">1.0×</output>
+                    <input id="speedSelect" type="range" min="0.5" max="2" step="0.05" value="1">
+                </div>
+                <div class="field">
+                    <span id="formatLabel">Format</span>
+                    <div class="formats" role="radiogroup" aria-labelledby="formatLabel">
+                        <label><input type="radio" name="format" value="wav" checked>WAV</label>
+                        <label><input type="radio" name="format" value="mp3">MP3</label>
+                    </div>
+                </div>
+            </section>
+        </form>
 
-        function initializeForm() {
-            const languages = [...new Set(voices.flatMap(voice => voice.language.code))];
-            const languageSelect = document.getElementById('languageSelect');
-            languages.forEach(lang => {
-                const option = new Option(lang, lang);
-                languageSelect.add(option);
-            });
-            languageSelect.value = 'en_US';
-            updateVoiceSelect();
-        }
-
-        function updateVoiceSelect() {
-            const selectedLanguage = document.getElementById('languageSelect').value;
-            const voiceSelect = document.getElementById('voiceSelect');
-            
-            voiceSelect.innerHTML = '';
-
-            const filteredVoices = voices.filter(voice => 
-                voice.language.code === selectedLanguage
-            );
-            filteredVoices.forEach(voice => {
-                const option = new Option(voice.key, voice.key);
-                voiceSelect.add(option);
-            });
-            updateSpeakerSelect();
-        }
-
-        function updateSpeakerSelect() {
-            const selectedVoice = document.getElementById('voiceSelect').value;
-            const speakerSelect = document.getElementById('speakerSelect');
-            speakerSelect.innerHTML = '';
-            const voice = voices.find(v => v.key === selectedVoice);
-            if (voice && voice.speaker_id_map) {
-                Object.keys(voice.speaker_id_map).forEach(speaker => {
-                    const option = new Option(speaker, speaker);
-                    speakerSelect.add(option);
-                });
-                speakerSelect.disabled = false;
-            } else {
-                speakerSelect.add(new Option('No speakers available', ''));
-                speakerSelect.disabled = true;
-            }
-        }
-
-        function copyVoice() {
-            const selectedVoice = document.getElementById('voiceSelect').value;
-            navigator.clipboard.writeText(selectedVoice).catch(err => {
-                console.error('Error copying voice:', err);
-            });
-        }
-
-        function copySpeaker() {
-            const selectedSpeaker = document.getElementById('speakerSelect').value;
-            navigator.clipboard.writeText(selectedSpeaker).catch(err => {
-                console.error('Error copying speaker:', err);
-            });
-        }
-
-        function clearDownload() {
-            const downloadButton = document.getElementById('downloadButton');
-            downloadButton.disabled = true;
-            downloadButton.hidden = true;
-        }
-
-        document.getElementById('languageSelect').addEventListener('change', updateVoiceSelect);
-        document.getElementById('languageSelect').addEventListener('change', clearDownload);
-        document.getElementById('voiceSelect').addEventListener('change', updateSpeakerSelect);
-        document.getElementById('voiceSelect').addEventListener('change', clearDownload);
-        document.getElementById('speakerSelect').addEventListener('change', clearDownload);
-        document.getElementById('textInput').addEventListener('input', clearDownload);
-        document.getElementById('speedSelect').addEventListener('change', clearDownload);
-        document.getElementById('formatSelect').addEventListener('change', () => {
-            const format = document.getElementById('formatSelect').value;
-            const streamToggle = document.getElementById('streamToggle');
-            streamToggle.disabled = format === 'mp3';
-            if (format === 'mp3') streamToggle.checked = false;
-            clearDownload();
-        });
-
-        document.getElementById('ttsForm').addEventListener('submit', async (e) => {
-            e.preventDefault();
-
-            const format = document.getElementById('formatSelect').value;
-            const formData = {
-                text: document.getElementById('textInput').value,
-                voice: document.getElementById('voiceSelect').value,
-                speaker: document.getElementById('speakerSelect').value || null,
-                speed: parseFloat(document.getElementById('speedSelect').value),
-                outputFormat: format
-            };
-
-            try {
-                let audioUrl;
-
-                const streaming = document.getElementById('streamToggle').checked;
-                if (streaming) {
-                    const response = await fetch(`${window.location.pathname}api/tts/stream`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(formData)
-                    });
-                    if (!response.ok) throw new Error('Synthesis failed');
-                    const { streamId } = await response.json();
-                    audioUrl = `${window.location.pathname}api/tts/stream/${streamId}`;
-                } else {
-                    const response = await fetch(`${window.location.pathname}api/tts`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(formData)
-                    });
-                    if (!response.ok) throw new Error('Synthesis failed');
-                    const blob = await response.blob();
-                    audioUrl = URL.createObjectURL(blob);
-                }
-
-                const audioElement = document.getElementById('audioPlayer');
-                audioElement.src = audioUrl;
-                await audioElement.play();
-
-                const downloadButton = document.getElementById('downloadButton');
-                const slug = formData.text.trim().split(/\s+/).slice(0, 4).join('-').toLowerCase().replace(/[^a-z0-9-]/g, '');
-                downloadButton.disabled = false;
-                downloadButton.hidden = false;
-                downloadButton.onclick = () => {
-                    const a = document.createElement('a');
-                    a.href = audioUrl;
-                    a.download = `${slug}.${format}`;
-                    a.click();
-                };
-            } catch (error) {
-                console.error('Error during synthesis request:', error);
-            }
-        });
-        fetchVoices();
-    </script>
+        <div role="alert" id="error" hidden>
+            <span></span>
+            <button id="retry" hidden>Retry</button>
+        </div>
+        <section class="player panel row" aria-label="Audio player">
+            <audio id="audioPlayer" preload="auto"></audio>
+            <button id="play" aria-label="Play" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                    <path class="start" d="M7 5v14l12-7Z"/><path class="pause" d="M6 5h4v14H6zm8 0h4v14h-4z"/>
+                </svg>
+            </button>
+            <span id="current">0:00</span>
+            <div class="track">
+                <svg aria-hidden="true">
+                    <linearGradient id="progress">
+                        <stop id="played" stop-color="var(--accent)"/>
+                        <stop stop-color="var(--track)"/>
+                    </linearGradient>
+                    <path stroke="url(#progress)" stroke-width="2.7"/>
+                </svg>
+                <input id="seek" type="range" aria-label="Seek" min="0" value="0" step="0.01" disabled>
+            </div>
+            <span id="duration">0:00</span>
+            <button class="icon" id="mute" aria-label="Mute">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M11 4 6 9H3v6h3l5 5Z"/>
+                    <path class="loud" d="M15 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/>
+                    <path class="quiet" d="m16 10 5 5m0-5-5 5"/>
+                </svg>
+            </button>
+            <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
+            <a id="download" aria-label="Download audio" aria-disabled="true">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/>
+                </svg>
+                <span>Download</span>
+            </a>
+        </section>
+    </main>
+    <footer>
+        <a href="https://github.com/nbr23/gopipertts" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="6" cy="5" r="2.5"/>
+                <circle cx="18" cy="5" r="2.5"/>
+                <circle cx="12" cy="19" r="2.5"/>
+                <path d="M6 7.5V9q0 3 3 3h6q3 0 3-3V7.5M12 12v4.5"/>
+            </svg>
+            Fork me on GitHub
+        </a>
+    </footer>
+    <dialog aria-labelledby="keysLabel">
+        <div class="row">
+            <h2 id="keysLabel">Keyboard shortcuts</h2>
+            <form method="dialog">
+                <button class="icon" aria-label="Close">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#close"/></svg>
+                </button>
+            </form>
+        </div>
+        <p>Generate speech <kbd>Ctrl / ⌘ + Enter</kbd></p>
+        <p>Play or pause outside editor <kbd>Space</kbd></p>
+        <p>Exit expanded editor <kbd>Esc</kbd></p>
+    </dialog>
+    <div role="status" id="notice"></div>
 </body>
 </html>
