@@ -46,6 +46,7 @@ func main() {
 	r.GET("/api/tts", ttsHandler(&voices))
 	r.POST("/api/tts/stream", ttsPostStreamHandler(requestsMap))
 	r.GET("/api/tts/stream/:streamId", ttsGetStreamHandler(&voices, requestsMap))
+	r.GET("/api/tts/stream/:streamId/duration", streamDurationHandler(requestsMap))
 
 	srv := &http.Server{
 		Addr:    ":" + port,

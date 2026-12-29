@@ -66,18 +66,33 @@ func getTTSStrParameter(c *gin.Context, postValue string, key string, defaultVal
 
 func ttsGetStreamHandler(voices *Voices, r *TTSRequestsStore) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		streamId := c.Param("streamId")
-		ttsRequest, ok := r.get(streamId)
+		ttsRequest, ok := r.startStream(c.Param("streamId"))
 		if !ok {
 			c.String(http.StatusNotFound, "Stream not found")
 			return
 		}
-		if ttsRequest.Expires.Before(time.Now()) {
-			r.delete(streamId)
+		defer close(ttsRequest.duration.ready)
+		ttsRequest.duration.seconds = piperToAudioStream(c, ttsRequest.Request, voices)
+	}
+}
+
+func streamDurationHandler(r *TTSRequestsStore) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		entry, ok := r.get(c.Param("streamId"))
+		if !ok || entry.duration == nil || entry.Expires.Before(time.Now()) {
 			c.String(http.StatusNotFound, "Stream not found")
 			return
 		}
-		piperToAudioStream(c, ttsRequest.Request, voices)
+		select {
+		case <-c.Request.Context().Done():
+			return
+		case <-entry.duration.ready:
+			if entry.duration.seconds <= 0 {
+				c.Status(http.StatusNoContent)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"duration": entry.duration.seconds})
+		}
 	}
 }
 
@@ -143,26 +158,26 @@ func getTTSRequestInput(c *gin.Context) (TTSRequestInput, error) {
 	return ttsRequestInput, nil
 }
 
-func piperToAudioStream(c *gin.Context, ttsRequestInput TTSRequestInput, voices *Voices) {
+func piperToAudioStream(c *gin.Context, ttsRequestInput TTSRequestInput, voices *Voices) float64 {
 	if ttsRequestInput.Text == "" {
 		c.String(http.StatusBadRequest, "text query parameter is required")
-		return
+		return 0
 	}
 
 	if ttsRequestInput.OutputFormat != "wav" && ttsRequestInput.OutputFormat != "mp3" {
 		c.String(http.StatusBadRequest, "invalid outputFormat, must be 'wav' or 'mp3'")
-		return
+		return 0
 	}
 
 	voice, err := getVoiceDetails(voices, ttsRequestInput.Voice)
 	if err != nil {
 		if _, ok := (*voices)[ttsRequestInput.Voice]; !ok {
 			c.String(http.StatusBadRequest, "Voice not found")
-			return
+			return 0
 		}
 		log.Printf("Failed to load voice %q: %v", ttsRequestInput.Voice, err)
 		c.String(http.StatusInternalServerError, "Failed to load voice")
-		return
+		return 0
 	}
 	speaker, ok := voice.SpeakerIdMap[ttsRequestInput.Speaker]
 	if !ok {
@@ -174,7 +189,13 @@ func piperToAudioStream(c *gin.Context, ttsRequestInput TTSRequestInput, voices 
 		if !c.Writer.Written() {
 			c.String(http.StatusInternalServerError, "Error streaming TTS")
 		}
+		return 0
 	}
+	if ttsRequestInput.OutputFormat == "wav" {
+		const headerBytes, bytesPerSample = 44, 2
+		return float64(c.Writer.Size()-headerBytes) / float64(bytesPerSample*voice.Audio.SampleRate)
+	}
+	return 0
 }
 
 func ttsHandler(voices *Voices) gin.HandlerFunc {

@@ -20,6 +20,7 @@ let voices = [];
 let request;
 let noticeTimer;
 let streamPreference = true;
+let streamDuration = null;
 
 function drawSignal() {
     const lines = $('signal').querySelector('g');
@@ -221,16 +222,29 @@ function drawTrack() {
     track.querySelector('path').setAttribute('d', bars);
 }
 
+async function loadStreamDuration(signal) {
+    try {
+        const response = await fetch(audio.src + '/duration', {signal});
+        if (response.status !== 200) return;
+        const {duration} = await response.json();
+        if (signal.aborted || !Number.isFinite(duration) || duration <= 0) return;
+        streamDuration = duration;
+        updateProgress();
+    } catch {}
+}
+
 function updateProgress() {
-    const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
-    $('current').textContent = time(audio.currentTime);
-    $('duration').textContent = audio.duration === Infinity ? '–:––' : time(duration);
+    const duration = streamDuration ?? (Number.isFinite(audio.duration) ? audio.duration : 0);
+    if (streamDuration === 0 && audio.currentTime === audio.duration) return;
+    const current = duration ? Math.min(audio.currentTime, duration) : audio.currentTime;
+    $('current').textContent = time(current);
+    $('duration').textContent = !duration && audio.hasAttribute('src') ? '–:––' : time(duration);
     seek.max = duration || 1;
-    seek.value = duration ? audio.currentTime : 0;
-    seek.disabled = !duration || !audio.seekable.length || !audio.seekable.end(0);
+    seek.value = duration ? current : 0;
+    seek.disabled = streamDuration !== null || !duration || !audio.seekable.length || !audio.seekable.end(0);
     seek.title = duration && seek.disabled ? 'Turn off streaming to seek' : '';
-    seek.ariaValueText = time(audio.currentTime) + ' of ' + time(duration);
-    $('played').setAttribute('offset', seek.value / seek.max);
+    seek.ariaValueText = duration ? time(current) + ' of ' + time(duration) : time(current);
+    $('played').setAttribute('offset', duration ? current / duration : 0);
 }
 
 function updatePlay() {
@@ -284,6 +298,7 @@ function setBusy(busy) {
 function clearAudio() {
     request?.abort();
     request = null;
+    streamDuration = null;
     if (audio.hasAttribute('src')) {
         URL.revokeObjectURL(audio.src);
         audio.removeAttribute('src');
@@ -343,6 +358,10 @@ form.onsubmit = async event => {
         const data = streaming ? await response.json() : await response.blob();
         if (signal.aborted) return;
         download.download = (slug || 'speech') + '.' + outputFormat;
+        if (streaming) {
+            streamDuration = 0;
+            audio.addEventListener('loadedmetadata', () => loadStreamDuration(signal), {once: true, signal});
+        }
         audio.src = streaming ? 'api/tts/stream/' + data.streamId : URL.createObjectURL(data);
         togglePlayback();
     } catch {

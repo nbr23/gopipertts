@@ -334,6 +334,53 @@ func TestTTSGetStreamHandler_ExpiredStream(t *testing.T) {
 	}
 }
 
+func TestStreamDuration(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPiper := PIPER_BINARY
+	PIPER_BINARY = binary
+	defer func() { PIPER_BINARY = oldPiper }()
+
+	const name = "duration-test"
+	cacheVoice(name, VoiceDetails{Audio: VoiceDetailsAudio{SampleRate: 22050}})
+	defer delete(DOWNLOADED_VOICES, name)
+
+	r := initTTSRequestsStore()
+	r.set("id", TTSRequestStore{
+		Request: TTSRequestInput{Text: "hello", Voice: name, OutputFormat: "wav"},
+		Expires: time.Now().Add(time.Minute),
+	})
+	params := gin.Params{{Key: "streamId", Value: "id"}}
+	duration := func() (int, string) {
+		c, w := newTestContext("GET", "/api/tts/stream/id/duration", "")
+		c.Params = params
+		streamDurationHandler(r)(c)
+		return c.Writer.Status(), w.Body.String()
+	}
+	if status, _ := duration(); status != http.StatusNotFound {
+		t.Fatalf("duration before playback returned %d", status)
+	}
+	for _, tc := range []struct {
+		samples int
+		status  int
+		body    string
+	}{
+		{2205, http.StatusOK, `{"duration":0.1}`},
+		{4410, http.StatusOK, `{"duration":0.2}`},
+		{0, http.StatusNoContent, ""},
+	} {
+		t.Setenv("GOPIPERTTS_TEST_PCM", strings.Repeat("abcd", tc.samples))
+		c, _ := newTestContext("GET", "/api/tts/stream/id", "")
+		c.Params = params
+		ttsGetStreamHandler(&Voices{}, r)(c)
+		if status, body := duration(); status != tc.status || body != tc.body {
+			t.Fatalf("%d samples: got %d %q, want %d %q", tc.samples, status, body, tc.status, tc.body)
+		}
+	}
+}
+
 func TestPiperToAudioStream_VoiceLoadFailure(t *testing.T) {
 	oldPath := VOICES_PATH
 	VOICES_PATH = t.TempDir()

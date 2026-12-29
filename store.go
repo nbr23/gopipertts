@@ -6,8 +6,14 @@ import (
 )
 
 type TTSRequestStore struct {
-	Request TTSRequestInput
-	Expires time.Time
+	Request  TTSRequestInput
+	Expires  time.Time
+	duration *streamDuration
+}
+
+type streamDuration struct {
+	ready   chan struct{}
+	seconds float64
 }
 
 type TTSRequestsStore struct {
@@ -28,10 +34,17 @@ func (s *TTSRequestsStore) get(id string) (TTSRequestStore, bool) {
 	return v, ok
 }
 
-func (s *TTSRequestsStore) delete(id string) {
+func (s *TTSRequestsStore) startStream(id string) (TTSRequestStore, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.entries, id)
+	entry, ok := s.entries[id]
+	if !ok || entry.Expires.Before(time.Now()) {
+		delete(s.entries, id)
+		return TTSRequestStore{}, false
+	}
+	entry.duration = &streamDuration{ready: make(chan struct{})}
+	s.entries[id] = entry
+	return entry, true
 }
 
 func (s *TTSRequestsStore) expireOld() {
