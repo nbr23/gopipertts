@@ -17,7 +17,16 @@ ARG TARGETARCH
 ARG TARGETVARIANT
 RUN export CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" \
     && go build -trimpath -o gopipertts \
-    && go test -c -trimpath -o verify
+    && go test -c -trimpath -o verify \
+    && go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' . > modules \
+    && mkdir -p licenses/go \
+    && cp "$(go env GOROOT)/LICENSE" "$(go env GOROOT)/PATENTS" licenses/go/ \
+    && sort -u modules | while read -r path dir; do \
+        mkdir -p "licenses/$path" \
+        && cp "$dir"/LICENSE* "licenses/$path/" \
+        && find "$dir" -maxdepth 1 -type f \( -name 'NOTICE*' -o -name 'PATENTS*' -o -name 'THIRD-PARTY*' \) \
+            -exec cp {} "licenses/$path/" \; || exit 1; \
+    done
 
 FROM debian:trixie-slim AS piper
 WORKDIR /src
@@ -38,10 +47,17 @@ RUN mkdir /opt/piper/g2pw && for file in char_bopomofo_dict.json \
         curl -fsSL "https://raw.githubusercontent.com/GitYCC/g2pW/$G2PW_REVISION/g2pw/$file" \
             -o "/opt/piper/g2pw/$file" || exit 1; \
     done
-COPY Dockerfile .
-RUN cp -r COPYING licenses /opt/piper/ \
+COPY Dockerfile README.md .
+RUN mkdir licenses/espeak-ng licenses/open-jtalk licenses/mecab licenses/nlohmann-json \
+    && cp build/espeak_ng/src/espeak_ng_external/COPYING* licenses/espeak-ng/ \
+    && cp build/open_jtalk/src/openjtalk_external/src/COPYING licenses/open-jtalk/ \
+    && cp build/open_jtalk/src/openjtalk_external/src/mecab/COPYING licenses/mecab/ \
+    && curl -fsSL https://raw.githubusercontent.com/nlohmann/json/v3.11.2/LICENSE.MIT \
+        -o licenses/nlohmann-json/LICENSE.MIT \
+    && echo "86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14  licenses/nlohmann-json/LICENSE.MIT" | sha256sum -c - \
+    && cp -r COPYING licenses /opt/piper/ \
     && tar --exclude-vcs --exclude=mecab-naist-jdic -czf /opt/piper/source.tar.gz \
-        Dockerfile setup.py libpiper build/espeak_ng/src/espeak_ng_external \
+        COPYING licenses Dockerfile README.md setup.py libpiper build/espeak_ng/src/espeak_ng_external \
         build/open_jtalk/src/openjtalk_external
 
 FROM debian:trixie-slim AS runtime
@@ -59,6 +75,7 @@ RUN ln -s /var/lib/mecab/dic/open-jtalk/naist-jdic /usr/share/piper/openjtalk \
     && /usr/share/piper/bin/piper_exe --version
 COPY --from=voices /voices/voices.json /app/voices.json
 COPY --from=builder /app/gopipertts /app/gopipertts
+COPY --from=builder /app/licenses /app/licenses
 COPY LICENSE .
 
 FROM runtime AS verification
