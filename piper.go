@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -77,7 +79,8 @@ func buildPiperCmd(ctx context.Context, voice string, speaker int, lengthScale f
 		"--model", fmt.Sprintf("%s/%s.onnx", VOICES_PATH, voice),
 		"--config", fmt.Sprintf("%s/%s.onnx.json", VOICES_PATH, voice),
 		"--json-input",
-		"--output-raw",
+		"--output-file", "-",
+		"--data-dir", getEnv("PIPER_DATA_DIR", "/usr/share/piper"),
 	}
 	if speaker > 0 {
 		cmdArgs = append(cmdArgs, "--speaker", strconv.Itoa(speaker))
@@ -90,7 +93,8 @@ func buildPiperCmd(ctx context.Context, voice string, speaker int, lengthScale f
 
 func buildFfmpegCmd(ctx context.Context, sampleRate int) *exec.Cmd {
 	return exec.CommandContext(ctx, "ffmpeg",
-		"-f", "s16le",
+		"-loglevel", "error",
+		"-f", "f32le",
 		"-ar", strconv.Itoa(sampleRate),
 		"-ac", "1",
 		"-i", "pipe:0",
@@ -102,7 +106,7 @@ func buildFfmpegCmd(ctx context.Context, sampleRate int) *exec.Cmd {
 }
 
 func startAudioCommand(cmd *exec.Cmd) (io.ReadCloser, error) {
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = new(bytes.Buffer)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -119,7 +123,53 @@ func finishAudioCommand(cmd *exec.Cmd, streamErr error) error {
 	if streamErr != nil {
 		cmd.Process.Kill()
 	}
-	return errors.Join(streamErr, cmd.Wait())
+	err := cmd.Wait()
+	if stderr := cmd.Stderr.(*bytes.Buffer); err != nil && cmd.ProcessState.ExitCode() > 0 && stderr.Len() > 0 {
+		tail := stderr.Bytes()
+		err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(tail[max(0, len(tail)-1024):]))
+	}
+	return errors.Join(streamErr, err)
+}
+
+func readPiperHeader(audio *bufio.Reader, sampleRate int) error {
+	var header [44]byte
+	if _, err := io.ReadFull(audio, header[:]); err != nil {
+		return err
+	}
+	expected := generateWAVHeader(sampleRate, 1, 32)
+	expected[20] = 3
+	if string(header[:4]) != "RIFF" || !bytes.Equal(header[8:40], expected[8:40]) {
+		return errors.New("expected mono float32 WAV from piper")
+	}
+	_, err := audio.Peek(4)
+	return err
+}
+
+func streamWAV(c *gin.Context, audio *bufio.Reader, sampleRate int) error {
+	if err := writeWavStreamHttpHeaders(c, sampleRate, 1, 16); err != nil {
+		return err
+	}
+	var pcm [2048]byte
+	for {
+		if _, err := audio.Peek(4); err != nil {
+			if err == io.EOF && audio.Buffered() == 0 {
+				return nil
+			}
+			return fmt.Errorf("incomplete piper sample: %w", err)
+		}
+		n := min(audio.Buffered()/4, len(pcm)/2)
+		data, _ := audio.Peek(n * 4)
+		for i := range n {
+			f := math.Float32frombits(binary.LittleEndian.Uint32(data[4*i:]))
+			sample := int16(max(-32768, min(32767, f*32768)))
+			binary.LittleEndian.PutUint16(pcm[2*i:], uint16(sample))
+		}
+		audio.Discard(n * 4)
+		if _, err := c.Writer.Write(pcm[:n*2]); err != nil {
+			return err
+		}
+		c.Writer.Flush()
+	}
 }
 
 func streamTTS(c *gin.Context, input TTSRequestInput, speaker, sampleRate int) (err error) {
@@ -141,15 +191,12 @@ func streamTTS(c *gin.Context, input TTSRequestInput, speaker, sampleRate int) (
 	defer func() { err = finishAudioCommand(piper, err) }()
 
 	pcm := bufio.NewReader(stdout)
-	if _, err := pcm.Peek(2); err != nil {
-		return fmt.Errorf("piper produced no audio for voice %q: %w", input.Voice, err)
+	if err := readPiperHeader(pcm, sampleRate); err != nil {
+		return fmt.Errorf("invalid piper output for voice %q: %w", input.Voice, err)
 	}
 
 	if input.OutputFormat == "wav" {
-		if err := writeWavStreamHttpHeaders(c, sampleRate, 1, 16); err != nil {
-			return err
-		}
-		return streamAudio(c, pcm)
+		return streamWAV(c, pcm, sampleRate)
 	}
 
 	ffmpeg := buildFfmpegCmd(ctx, sampleRate)

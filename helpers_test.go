@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,15 @@ func TestMain(m *testing.M) {
 		if filepath.Base(os.Args[0]) == "ffmpeg" {
 			io.Copy(os.Stdout, os.Stdin)
 		} else {
-			io.Copy(io.Discard, os.Stdin)
+			var input struct{ Text string }
+			if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil || input.Text != "hello" {
+				os.Exit(1)
+			}
+			if pcm != "" {
+				header := generateWAVHeader(22050, 1, 32)
+				header[20] = 3
+				os.Stdout.Write(header)
+			}
 			io.WriteString(os.Stdout, pcm)
 		}
 		return

@@ -13,11 +13,12 @@ import (
 	"testing"
 )
 
+const testVoiceConfig = `{"audio":{"sample_rate":22050},"speaker_id_map":{"s0":0},"num_speakers":1,"phoneme_id_map":{"aɪ":[161]},"vowel_clusters":[["a","ɪ"]]}`
+
 func TestParseVoiceDetails_ValidJSON(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "voice.json")
-	content := `{"audio":{"sample_rate":22050},"speaker_id_map":{"s0":0}}`
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(testVoiceConfig), 0644); err != nil {
 		t.Fatal(err)
 	}
 	v, err := parseVoiceDetails(path)
@@ -35,12 +36,18 @@ func TestParseVoiceDetails_ValidJSON(t *testing.T) {
 func TestParseVoiceDetails_InvalidJSON(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "voice.json")
-	if err := os.WriteFile(path, []byte("not json"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	_, err := parseVoiceDetails(path)
-	if err == nil {
-		t.Fatal("expected error for invalid JSON")
+	for _, data := range []string{
+		"not json", "{}", testVoiceConfig + "{}",
+		strings.Replace(testVoiceConfig, "aɪ", "a", 1),
+		strings.Replace(testVoiceConfig, "161", "-1", 1),
+		strings.Replace(testVoiceConfig, "{", `{"phoneme_type":"unknown",`, 1),
+	} {
+		if err := os.WriteFile(path, []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseVoiceDetails(path); err == nil {
+			t.Fatalf("accepted invalid configuration %s", data)
+		}
 	}
 }
 
@@ -135,7 +142,7 @@ func TestConcurrentVoiceDownloads(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		w.Write([]byte("{}"))
+		w.Write([]byte(testVoiceConfig))
 	}))
 	defer server.Close()
 
@@ -146,7 +153,7 @@ func TestConcurrentVoiceDownloads(t *testing.T) {
 	voices := Voices{}
 	for _, name := range []string{"first", "second"} {
 		voices[name] = Voice{Files: map[string]File{
-			name + ".onnx.json": {MD5Digest: "99914b932bd37a50b983c5e7c90ae93b"},
+			name + ".onnx.json": {MD5Digest: fmt.Sprintf("%x", md5.Sum([]byte(testVoiceConfig)))},
 		}}
 		defer delete(DOWNLOADED_VOICES, name)
 		defer voiceDownloadLocks.Delete(name)
@@ -177,7 +184,7 @@ func TestVoiceCacheAcrossRevisions(t *testing.T) {
 	const config = model + ".json"
 	files := map[string]string{
 		model:  "new",
-		config: `{"audio":{"sample_rate":22050}}`,
+		config: testVoiceConfig,
 	}
 	voice := Voice{Files: make(map[string]File)}
 	for path, data := range files {

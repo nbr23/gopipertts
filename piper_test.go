@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"math"
 	"strings"
 	"testing"
 )
@@ -59,10 +63,44 @@ func TestBuildPiperCmd_NonPositiveLengthScaleOmitsFlag(t *testing.T) {
 
 func TestBuildPiperCmd_SpeakerId(t *testing.T) {
 	cmd := buildPiperCmd(t.Context(), "en_US-amy-low", 3, 1.0)
-	if !hasFlagWithValue(cmd.Args, "--speaker", "3") {
-		t.Fatalf("expected --speaker 3 in args, got %v", cmd.Args)
+	if !hasFlagWithValue(cmd.Args, "--speaker", "3") || !hasFlagWithValue(cmd.Args, "--output-file", "-") {
+		t.Fatalf("expected speaker 3 and WAV on stdout, got %v", cmd.Args)
 	}
 	if !strings.Contains(strings.Join(cmd.Args, " "), "en_US-amy-low.onnx") {
 		t.Fatalf("expected model path in args, got %v", cmd.Args)
+	}
+}
+
+func TestReadPiperHeader(t *testing.T) {
+	header := generateWAVHeader(22050, 1, 32)
+	header[20] = 3
+	for _, data := range [][]byte{
+		header,
+		append(generateWAVHeader(22050, 1, 16), 1, 2, 3, 4),
+		make([]byte, 48),
+	} {
+		if err := readPiperHeader(bufio.NewReader(bytes.NewReader(data)), 22050); err == nil {
+			t.Fatal("accepted invalid or empty WAV")
+		}
+	}
+}
+
+func TestStreamFloatWAV(t *testing.T) {
+	var audio bytes.Buffer
+	for _, f := range []float32{-2, -1, -0.5, 0, 0.5, 1, 2} {
+		binary.Write(&audio, binary.LittleEndian, math.Float32bits(f))
+	}
+	c, w := newTestContext("GET", "/", "")
+	if err := streamWAV(c, bufio.NewReaderSize(&audio, 17), 22050); err != nil {
+		t.Fatal(err)
+	}
+	want := []int16{-32768, -32768, -16384, 0, 16384, 32767, 32767}
+	if w.Body.Len() != 44+len(want)*2 {
+		t.Fatalf("unexpected output size %d", w.Body.Len())
+	}
+	for i, sample := range want {
+		if got := int16(binary.LittleEndian.Uint16(w.Body.Bytes()[44+2*i:])); got != sample {
+			t.Fatalf("sample %d: got %d, want %d", i, got, sample)
+		}
 	}
 }

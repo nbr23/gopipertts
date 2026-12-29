@@ -60,7 +60,9 @@ curl 'http://localhost:8080/api/tts?speed=1.1&voice=en_US-amy-low&text=Happy%20t
 curl -X POST -H "Content-Type: application/json" -d '{"text": "happy text to speaching!", "outputFormat": "mp3"}' 'http://localhost:8080/api/tts' | mpv -
 ```
 
-Leverages [piper](https://github.com/rhasspy/piper) for TTS and voices from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main)
+The image runs [Piper 1.9.2](https://github.com/OHF-Voice/piper1-gpl/tree/v1.9.2/libpiper) as a separate process for each request. Its GPL license and native source archive are in `/usr/share/piper/COPYING` and `/usr/share/piper/source.tar.gz`. The Go server is MIT licensed.
+
+The image pins the [voice catalog](https://huggingface.co/rhasspy/piper-voices) and downloads to the same revision. Check each voice's model card for its license. To use a custom voice, place `name.onnx` and `name.onnx.json` in the voices directory before startup and request `name`. Choose a name outside the catalog because managed files are replaced when their checksums change.
 
 ## Environment Variables
 
@@ -68,6 +70,8 @@ Leverages [piper](https://github.com/rhasspy/piper) for TTS and voices from [rha
 |---|---|---|
 | `VOICES_PATH` | `/voices` | Path to the voices directory |
 | `VOICES_JSON_PATH` | `/app/voices.json` | Path to the voices metadata JSON file |
+| `PIPER_BINARY` | `/usr/share/piper/bin/piper_exe` | Native Piper CLI executable |
+| `PIPER_DATA_DIR` | `/usr/share/piper` | Directory containing the g2pw and openjtalk dictionaries |
 | `STREAM_EXPIRATION_MINUTES` | `15` | How long to cache audio streams |
 | `PRELOAD_VOICES` | | Comma-separated list of voices to preload on startup |
 | `LOG_INPUT` | | When set, prints TTS input text to stdout before synthesis |

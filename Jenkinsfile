@@ -23,6 +23,18 @@ pipeline {
 				}
 			}
 		}
+		stage('Verify voice catalog') {
+			steps {
+				sh '''#!/bin/bash
+					set -euo pipefail
+					image="gopipertts:verify-$GIT_COMMIT"
+					docker buildx build --pull --builder "$BUILDX_BUILDER" \
+						--target verification --load -t "$image" .
+					trap 'docker image rm "$image"' EXIT
+					docker run --rm -v gopipertts-verify:/voices "$image"
+				'''
+			}
+		}
 		stage('Build docker Image') {
 			steps {
 				withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'DOCKERHUB_CREDENTIALS_USR', passwordVariable: 'DOCKERHUB_CREDENTIALS_PSW')]) {
@@ -32,6 +44,7 @@ pipeline {
 					docker buildx build \
 						--pull \
 						--builder \$BUILDX_BUILDER  \
+						--build-arg VERIFY_PIPER=1 \
 						--platform linux/amd64,linux/arm64,linux/arm/v7 \
 						-t nbr23/gopipertts:latest \
 						${ "$GIT_BRANCH" == "master" ? "--push" : ""} .

@@ -365,14 +365,15 @@ func TestPiperToAudioStream_Output(t *testing.T) {
 	defer delete(DOWNLOADED_VOICES, name)
 
 	for _, tc := range []struct {
-		format, pcm, contentType string
-		status                   int
+		format, pcm, contentType, want string
+		status                         int
 	}{
-		{"wav", "", "text/plain", http.StatusInternalServerError},
-		{"mp3", "", "text/plain", http.StatusInternalServerError},
-		{"wav", "x", "text/plain", http.StatusInternalServerError},
-		{"wav", "abcd", "audio/wav", http.StatusOK},
-		{"mp3", "abcd", "audio/mpeg", http.StatusOK},
+		{"wav", "", "text/plain", "", http.StatusInternalServerError},
+		{"mp3", "", "text/plain", "", http.StatusInternalServerError},
+		{"wav", "x", "text/plain", "", http.StatusInternalServerError},
+		{"mp3", "xyz", "text/plain", "", http.StatusInternalServerError},
+		{"wav", "abcd", "audio/wav", "\xff\x7f", http.StatusOK},
+		{"mp3", "abcd", "audio/mpeg", "abcd", http.StatusOK},
 	} {
 		t.Run(tc.format+"-"+tc.pcm, func(t *testing.T) {
 			t.Setenv("GOPIPERTTS_TEST_PCM", tc.pcm)
@@ -382,7 +383,7 @@ func TestPiperToAudioStream_Output(t *testing.T) {
 			if w.Code != tc.status || !strings.HasPrefix(w.Header().Get("Content-Type"), tc.contentType) {
 				t.Fatalf("got %d %q", w.Code, w.Header().Get("Content-Type"))
 			}
-			want := tc.pcm
+			want := tc.want
 			if tc.status != http.StatusOK {
 				want = "Error streaming TTS"
 			} else if tc.format == "wav" {

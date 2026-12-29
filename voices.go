@@ -17,14 +17,14 @@ import (
 // These describe the voices.json file
 
 type Voice struct {
-	Key          string                 `json:"key"`
-	Name         string                 `json:"name"`
-	Language     Language               `json:"language"`
-	Quality      string                 `json:"quality"`
-	NumSpeakers  int                    `json:"num_speakers"`
-	SpeakerIDMap map[string]interface{} `json:"speaker_id_map"`
-	Files        map[string]File        `json:"files"`
-	Aliases      []string               `json:"aliases"`
+	Key          string          `json:"key"`
+	Name         string          `json:"name"`
+	Language     Language        `json:"language"`
+	Quality      string          `json:"quality"`
+	NumSpeakers  int             `json:"num_speakers"`
+	SpeakerIDMap map[string]int  `json:"speaker_id_map"`
+	Files        map[string]File `json:"files"`
+	Aliases      []string        `json:"aliases"`
 }
 
 type Language struct {
@@ -48,6 +48,8 @@ type Voices map[string]Voice
 type VoiceDetails struct {
 	Audio        VoiceDetailsAudio `json:"audio"`
 	SpeakerIdMap map[string]int    `json:"speaker_id_map"`
+	NumSpeakers  int               `json:"num_speakers"`
+	PhonemeType  string            `json:"phoneme_type"`
 }
 
 type VoiceDetailsAudio struct {
@@ -123,19 +125,44 @@ func getVoiceDetails(voices *Voices, voiceName string) (VoiceDetails, error) {
 }
 
 func parseVoiceDetails(filePath string) (VoiceDetails, error) {
-	voice := VoiceDetails{}
-	file, err := os.Open(filePath)
-	if err != nil {
-		return voice, err
+	var config struct {
+		VoiceDetails
+		Phonemes      map[string][]int `json:"phoneme_id_map"`
+		NumSymbols    int              `json:"num_symbols"`
+		VowelClusters [][]string       `json:"vowel_clusters"`
 	}
-	defer file.Close()
-
-	decoder := json.NewDecoder(file)
-	err = decoder.Decode(&voice)
+	data, err := os.ReadFile(filePath)
 	if err != nil {
-		return voice, err
+		return VoiceDetails{}, err
 	}
-	return voice, nil
+	if err := json.Unmarshal(data, &config); err != nil {
+		return VoiceDetails{}, err
+	}
+	switch config.PhonemeType {
+	case "", "espeak", "text", "japanese":
+		for _, cluster := range config.VowelClusters {
+			if len(config.Phonemes[strings.Join(cluster, "")]) == 0 {
+				return VoiceDetails{}, fmt.Errorf("unmapped vowel cluster %q", cluster)
+			}
+		}
+	case "pinyin":
+	default:
+		return VoiceDetails{}, fmt.Errorf("unsupported phoneme type %q", config.PhonemeType)
+	}
+	if config.Audio.SampleRate <= 0 || config.NumSpeakers <= 0 || len(config.Phonemes) == 0 {
+		return VoiceDetails{}, fmt.Errorf("incomplete voice configuration: %s", filePath)
+	}
+	for phoneme, ids := range config.Phonemes {
+		if len(ids) == 0 {
+			return VoiceDetails{}, fmt.Errorf("no IDs for phoneme %q", phoneme)
+		}
+		for _, id := range ids {
+			if id < 0 || (config.NumSymbols > 0 && id >= config.NumSymbols) {
+				return VoiceDetails{}, fmt.Errorf("invalid ID %d for phoneme %q", id, phoneme)
+			}
+		}
+	}
+	return config.VoiceDetails, nil
 }
 
 func getAvailableVoices(voicesPath string) Voices {
