@@ -145,6 +145,39 @@ func readPiperHeader(audio *bufio.Reader, sampleRate int) error {
 	return err
 }
 
+type piperPCM struct {
+	src        *bufio.Reader
+	sampleRate int
+	available  int
+}
+
+func (p *piperPCM) Read(b []byte) (int, error) {
+	for p.available == 0 {
+		next, err := p.src.Peek(4)
+		if err == io.EOF && len(next) > 0 {
+			return 0, io.ErrUnexpectedEOF
+		}
+		if err != nil {
+			return 0, err
+		}
+		// Piper starts a new WAV for each input line. As a float32 sample, "RIFF"
+		// would be far outside the audio range, so it can only be a header.
+		if string(next) == "RIFF" {
+			if err := readPiperHeader(p.src, p.sampleRate); err != nil {
+				return 0, fmt.Errorf("invalid piper header: %w", err)
+			}
+			continue
+		}
+		data, _ := p.src.Peek(p.src.Buffered() / 4 * 4)
+		for p.available < len(data) && string(data[p.available:p.available+4]) != "RIFF" {
+			p.available += 4
+		}
+	}
+	n, err := p.src.Read(b[:min(len(b), p.available)])
+	p.available -= n
+	return n, err
+}
+
 func streamWAV(c *gin.Context, audio *bufio.Reader, sampleRate int) error {
 	if err := writeWavStreamHttpHeaders(c, sampleRate, 1, 16); err != nil {
 		return err
@@ -176,13 +209,17 @@ func streamTTS(c *gin.Context, input TTSRequestInput, speaker, sampleRate int) (
 	if logInput {
 		fmt.Println(strconv.Quote(input.Text))
 	}
-	data, err := json.Marshal(map[string]string{"text": input.Text})
-	if err != nil {
-		return err
+	lengthScale := speedToLengthScale(input.Speed)
+	var lines bytes.Buffer
+	encoder := json.NewEncoder(&lines)
+	for _, chunk := range splitText(input.Text, chunkCostLimit(lengthScale)) {
+		if err := encoder.Encode(map[string]string{"text": chunk}); err != nil {
+			return err
+		}
 	}
 	ctx := c.Request.Context()
-	piper := buildPiperCmd(ctx, input.Voice, speaker, speedToLengthScale(input.Speed))
-	piper.Stdin = bytes.NewReader(data)
+	piper := buildPiperCmd(ctx, input.Voice, speaker, lengthScale)
+	piper.Stdin = &lines
 	log.Println("running piper command:", piper)
 	stdout, err := startAudioCommand(piper)
 	if err != nil {
@@ -190,10 +227,11 @@ func streamTTS(c *gin.Context, input TTSRequestInput, speaker, sampleRate int) (
 	}
 	defer func() { err = finishAudioCommand(piper, err) }()
 
-	pcm := bufio.NewReader(stdout)
-	if err := readPiperHeader(pcm, sampleRate); err != nil {
+	audio := bufio.NewReader(stdout)
+	if err := readPiperHeader(audio, sampleRate); err != nil {
 		return fmt.Errorf("invalid piper output for voice %q: %w", input.Voice, err)
 	}
+	pcm := bufio.NewReader(&piperPCM{src: audio, sampleRate: sampleRate})
 
 	if input.OutputFormat == "wav" {
 		return streamWAV(c, pcm, sampleRate)

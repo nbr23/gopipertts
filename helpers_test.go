@@ -18,21 +18,29 @@ func TestMain(m *testing.M) {
 		if filepath.Base(os.Args[0]) == "ffmpeg" {
 			io.Copy(os.Stdout, os.Stdin)
 		} else {
-			var input struct{ Text string }
-			if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil || input.Text != "hello" {
-				os.Exit(1)
+			for decoder := json.NewDecoder(os.Stdin); ; {
+				var input struct{ Text string }
+				if err := decoder.Decode(&input); err == io.EOF {
+					break
+				} else if err != nil || strings.Trim(input.Text, "helo ") != "" || len(input.Text) > maxChunkCost {
+					os.Exit(1)
+				}
+				if pcm != "" {
+					os.Stdout.Write(piperHeader())
+				}
+				io.WriteString(os.Stdout, pcm)
 			}
-			if pcm != "" {
-				header := generateWAVHeader(22050, 1, 32)
-				header[20] = 3
-				os.Stdout.Write(header)
-			}
-			io.WriteString(os.Stdout, pcm)
 		}
 		return
 	}
 	gin.SetMode(gin.TestMode)
 	m.Run()
+}
+
+func piperHeader() []byte {
+	header := generateWAVHeader(22050, 1, 32)
+	header[20] = 3
+	return header
 }
 
 func newTestContext(method, path, body string) (*gin.Context, *httptest.ResponseRecorder) {

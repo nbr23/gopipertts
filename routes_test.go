@@ -442,3 +442,26 @@ func TestPiperToAudioStream_Output(t *testing.T) {
 		})
 	}
 }
+
+func TestPiperToAudioStream_LongText(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPiper := PIPER_BINARY
+	PIPER_BINARY = binary
+	defer func() { PIPER_BINARY = oldPiper }()
+
+	const name = "long-text"
+	cacheVoice(name, VoiceDetails{Audio: VoiceDetailsAudio{SampleRate: 22050}})
+	defer delete(DOWNLOADED_VOICES, name)
+
+	t.Setenv("GOPIPERTTS_TEST_PCM", "abcd")
+	c, w := newTestContext("GET", "/api/tts", "")
+	input := TTSRequestInput{Text: strings.Repeat("hello ", 200), Voice: name, OutputFormat: "wav"}
+	piperToAudioStream(c, input, &Voices{})
+	want := string(generateWAVHeader(22050, 1, 16)) + strings.Repeat("\xff\x7f", 4)
+	if w.Code != http.StatusOK || w.Body.String() != want {
+		t.Fatalf("got %d %q, want %q", w.Code, w.Body.String(), want)
+	}
+}

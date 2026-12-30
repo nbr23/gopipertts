@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"io"
 	"math"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestSpeedToLengthScale(t *testing.T) {
@@ -72,8 +74,7 @@ func TestBuildPiperCmd_SpeakerId(t *testing.T) {
 }
 
 func TestReadPiperHeader(t *testing.T) {
-	header := generateWAVHeader(22050, 1, 32)
-	header[20] = 3
+	header := piperHeader()
 	for _, data := range [][]byte{
 		header,
 		append(generateWAVHeader(22050, 1, 16), 1, 2, 3, 4),
@@ -82,6 +83,36 @@ func TestReadPiperHeader(t *testing.T) {
 		if err := readPiperHeader(bufio.NewReader(bytes.NewReader(data)), 22050); err == nil {
 			t.Fatal("accepted invalid or empty WAV")
 		}
+	}
+}
+
+func TestPiperPCM(t *testing.T) {
+	header := string(piperHeader())
+	otherRate := generateWAVHeader(16000, 1, 32)
+	otherRate[20] = 3
+	for _, tc := range []struct {
+		name, input, want string
+		fails             bool
+	}{
+		{"single", "abcdefgh", "abcdefgh", false},
+		{"several", "abcd" + header + "efghijkl" + header + "mnop", "abcdefghijklmnop", false},
+		{"unaligned marker", "abRIFFcd", "abRIFFcd", false},
+		{"partial sample", "abcdef", "abcd", true},
+		{"truncated header", "abcd" + header[:20], "abcd", true},
+		{"other sample rate", "abcd" + string(otherRate) + "efgh", "abcd", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, src := range []io.Reader{
+				strings.NewReader(tc.input),
+				iotest.OneByteReader(strings.NewReader(tc.input)),
+			} {
+				pcm := &piperPCM{src: bufio.NewReader(src), sampleRate: 22050}
+				got, err := io.ReadAll(iotest.OneByteReader(pcm))
+				if string(got) != tc.want || (err != nil) != tc.fails {
+					t.Fatalf("got %q, %v", got, err)
+				}
+			}
+		})
 	}
 }
 
